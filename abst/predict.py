@@ -1,6 +1,5 @@
 import datetime
 import io
-import time
 from logging import getLogger
 
 import numpy as np
@@ -22,22 +21,14 @@ from .store import (
 logger = getLogger(__name__)
 
 _predict_cache = {}
-_prepare_data_cache = {}
-# Results keep arriving all through voting day, so this cache may only bridge
-# the handful of calls inside one prediction run. A permanent entry froze a
-# worker on whatever counts it happened to see first.
-_PREPARE_DATA_TTL = 10.0
 _projection_cache = {}
 
 
 def prepare_predict_data(
     abst_id: int,
 ) -> tuple[list[float], list[float], list[bool], list[int]]:
-    now = time.monotonic()
-    cached = _prepare_data_cache.get(abst_id)
-    if cached is not None and now - cached[0] < _PREPARE_DATA_TTL:
-        return cached[1]
-
+    # Deliberately uncached: results change all through voting day, and the
+    # query is one Influx last() plus two values_list. Not worth stale numbers.
     vorlage = Vorlage.objects.get(vorlagen_id=abst_id)
     results = get_abst_results(abst_id)
     geo_ids = get_geo_id_list(vorlage.tag.stand)
@@ -61,8 +52,17 @@ def prepare_predict_data(
 
         data = (ja_values, beteiligung_values, mask, geo_ids)
 
-    _prepare_data_cache[abst_id] = (now, data)
     return data
+
+
+def scope_geo_ids(vorlage: Vorlage) -> list[int]:
+    """Geo ids a Vorlage is voted in: the canton's for cantonal votes, else all."""
+    if vorlage.kantonal:
+        return get_geo_id_list(
+            vorlage.tag.stand,
+            kanton_id=Kanton.objects.get(short=vorlage.region).kanton_id,
+        )
+    return get_geo_id_list(vorlage.tag.stand)
 
 
 def predict_missing_results(
@@ -218,13 +218,7 @@ def predict_results(
 
     gemeinden, zaehlkreise, stimm_dict = _predict_cache[cache_key]
 
-    if vorlage.kantonal:
-        used_geo_ids = get_geo_id_list(
-            vorlage.tag.stand,
-            kanton_id=Kanton.objects.get(short=vorlage.region).kanton_id,
-        )
-    else:
-        used_geo_ids = get_geo_id_list(vorlage.tag.stand)
+    used_geo_ids = set(scope_geo_ids(vorlage))
 
     results = []
     for i, geo_id in enumerate(geo_ids):
@@ -408,12 +402,14 @@ def get_confidence_percentiles(tag, mask, geo_ids, stimm_weights, weight_mask):
 
 
 def predict_and_store(abst_id: int):
-    results = predict_results(abst_id)
-    if not results:
-        return
+    # A canton that reports all its Gemeinden in one batch leaves nothing to
+    # predict (or is already finished), so results can be empty. The summary
+    # must still be written, otherwise the vote has no national figure at all.
+    results = predict_results(abst_id) or []
 
     from .store import store_results, store_national_summary
-    store_results(results)
+    if results:
+        store_results(results)
 
     try:
         vorlage = Vorlage.objects.get(vorlagen_id=abst_id)
@@ -423,10 +419,7 @@ def predict_and_store(abst_id: int):
 
         # If it is a cantonal vote, restrict all calculation inputs to only the canton's municipalities
         if vorlage.kantonal:
-            canton_geo_ids = set(get_geo_id_list(
-                tag.stand,
-                kanton_id=Kanton.objects.get(short=vorlage.region).kanton_id,
-            ))
+            canton_geo_ids = set(scope_geo_ids(vorlage))
             filter_indices = [i for i, gid in enumerate(geo_ids) if gid in canton_geo_ids]
             ja_values = [ja_values[i] for i in filter_indices]
             bet_values = [bet_values[i] for i in filter_indices]
@@ -436,6 +429,20 @@ def predict_and_store(abst_id: int):
 
         pred_ja_dict = {r.geo_id: r.result.ja_prozent for r in results if r.result}
         pred_bet_dict = {r.geo_id: r.result.stimmbeteiligung for r in results if r.result}
+
+        if not known_mask.any():
+            return
+        unpredicted = [
+            gid for i, gid in enumerate(geo_ids) if mask[i] and gid not in pred_ja_dict
+        ]
+        if unpredicted:
+            # Writing 0 % for these would drag the projection down; better no
+            # summary than a wrong one. The ticker warns about the gap.
+            print(
+                f"Not storing summary for vorlage {abst_id}: "
+                f"{len(unpredicted)} open Gemeinden without a prediction"
+            )
+            return
 
         y_ja_pred = []
         y_bet_pred = []

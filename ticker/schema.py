@@ -1,4 +1,8 @@
-from ninja import Schema
+from ninja import Field, Schema
+
+# TickerEvent.dismiss_reason is a CharField(512). Longer input used to fail
+# with a 500 and leave the event pending (Befund 5).
+DISMISS_REASON_MAX = 512
 
 
 class EventOut(Schema):
@@ -10,6 +14,14 @@ class EventOut(Schema):
     status: str
     detected_at: str | None
     age_minutes: int | None
+
+
+class EventLogOut(EventOut):
+    """An event in the log, with where it ended up and why."""
+
+    vorlage_id: int
+    resolved_at: str | None
+    dismiss_reason: str
 
 
 class PostOut(Schema):
@@ -69,7 +81,7 @@ class PostPatchIn(Schema):
 
 class DismissIn(Schema):
     keys: list[str]
-    reason: str = ""
+    reason: str = Field("", max_length=DISMISS_REASON_MAX)
 
 
 class NoteIn(Schema):

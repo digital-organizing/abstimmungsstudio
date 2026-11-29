@@ -904,3 +904,149 @@ class ExportApiTests(TestCase):
         for label, hex_wert in ALLE_FARBEN.items():
             with self.subTest(label=label):
                 self.assertRegex(hex_wert, r"^#[0-9a-fA-F]{6}$")
+
+
+class CantonalSummaryTests(TestCase):
+    """Befund 1: cantons that report every Gemeinde in one batch (BS, GE, SH
+    on 27.09.2026) never got a national_prediction_summary row."""
+
+    # geo_id -> (kanton_id, ja_prozent, stimmbeteiligung, stimmberechtigte)
+    GEMEINDEN = {
+        261: (1, 55.0, 50.0, 300_000),   # ZH, Zürich
+        230: (1, 45.0, 45.0, 90_000),    # ZH, Winterthur
+        2701: (12, 60.0, 52.0, 150_000),  # BS, Basel
+        2703: (12, 48.0, 58.0, 16_000),   # BS, Riehen
+        2702: (12, 40.0, 61.0, 1_000),    # BS, Bettingen
+    }
+
+    def setUp(self):
+        import datetime
+
+        from abst import predict
+        from abst.models import Abstimmungstag, Gemeinde, GeoStand, Kanton, Vorlage
+
+        predict._predict_cache.clear()
+        predict._projection_cache.clear()
+
+        stand = GeoStand.objects.create(url="http://test", date=datetime.date(2026, 1, 1))
+        Kanton.objects.create(name="Zürich", short="ZH", kanton_id=1)
+        Kanton.objects.create(name="Basel-Stadt", short="BS", kanton_id=12)
+        for geo_id, (kanton_id, *_rest) in self.GEMEINDEN.items():
+            Gemeinde.objects.create(
+                name=str(geo_id), geo_id=geo_id, kanton=str(kanton_id),
+                kanton_id=kanton_id, stand=stand,
+            )
+        self.tag = Abstimmungstag.objects.create(
+            date=datetime.date(2026, 9, 27), name="Test", stand=stand
+        )
+        self.tag.projection.name = "ja.npy"
+        self.tag.projection_bet.name = "bet.npy"
+        self.tag.save()
+        n = len(self.GEMEINDEN)
+        predict._projection_cache[self.tag.id] = (np.ones((n, 1)), np.ones((n, 1)))
+
+        self.vorlage = Vorlage.objects.create(
+            name="BS Vorlage", vorlagen_id=900001, tag=self.tag,
+            kantonal=True, region="BS",
+        )
+
+    def _results(self, known):
+        return [
+            {
+                "geo_id": geo_id,
+                "ja_prozent": self.GEMEINDEN[geo_id][1],
+                "stimmbeteiligung": self.GEMEINDEN[geo_id][2],
+                "status": "final",
+            }
+            for geo_id in known
+        ]
+
+    def _stimmberechtigte(self):
+        import polars as pl
+
+        return pl.DataFrame({
+            "geo_id": list(self.GEMEINDEN),
+            "anzahl_stimmberechtigte": [g[3] for g in self.GEMEINDEN.values()],
+        })
+
+    def _run_predict_and_store(self, known):
+        from abst.predict import predict_and_store
+
+        with (
+            patch("abst.predict.get_abst_results", return_value=self._results(known)),
+            patch("abst.predict.get_stimmberechtigte", return_value=self._stimmberechtigte()),
+            patch("abst.predict.get_confidence_percentiles", return_value=None),
+            patch("abst.store.store_results") as store_results,
+            patch("abst.store.store_national_summary") as store_summary,
+        ):
+            predict_and_store(self.vorlage.vorlagen_id)
+        return store_results, store_summary
+
+    def _expected_counted_yes(self, geo_ids):
+        voters = {g: self.GEMEINDEN[g][3] * self.GEMEINDEN[g][2] / 100 for g in geo_ids}
+        yes = sum(voters[g] * self.GEMEINDEN[g][1] / 100 for g in geo_ids)
+        return yes / sum(voters.values()) * 100
+
+    def test_whole_canton_in_one_batch_writes_summary(self):
+        store_results, store_summary = self._run_predict_and_store([2701, 2702, 2703])
+
+        store_results.assert_not_called()
+        store_summary.assert_called_once()
+        kwargs = store_summary.call_args.kwargs
+        expected = self._expected_counted_yes([2701, 2702, 2703])
+        self.assertAlmostEqual(kwargs["counted_yes"], expected)
+        self.assertAlmostEqual(kwargs["projected_yes"], expected)
+
+    def test_whole_canton_in_one_batch_and_finished_writes_summary(self):
+        self.vorlage.finished = True
+        self.vorlage.save()
+
+        store_results, store_summary = self._run_predict_and_store([2701, 2702, 2703])
+
+        store_results.assert_not_called()
+        store_summary.assert_called_once()
+        self.assertAlmostEqual(
+            store_summary.call_args.kwargs["projected_yes"],
+            self._expected_counted_yes([2701, 2702, 2703]),
+        )
+
+    def test_partial_canton_still_predicts_and_summarises(self):
+        store_results, store_summary = self._run_predict_and_store([2701])
+
+        store_results.assert_called_once()
+        predicted = {r.geo_id for r in store_results.call_args.args[0]}
+        self.assertEqual(predicted, {2702, 2703})
+        store_summary.assert_called_once()
+
+    def test_no_summary_when_open_gemeinden_have_no_prediction(self):
+        self.tag.projection.name = ""
+        self.tag.save()
+
+        store_results, store_summary = self._run_predict_and_store([2701])
+
+        store_results.assert_not_called()
+        store_summary.assert_not_called()
+
+    def _run_task(self, known):
+        from abst.tasks import predict_results_task
+
+        with (
+            patch("abst.predict.get_abst_results", return_value=self._results(known)),
+            patch("abst.tasks.predict_and_store") as predict_and_store,
+            patch("abst.tasks.update_vorlage"),
+            patch("ticker.tasks.refresh_ticker_state"),
+        ):
+            predict_results_task(self.vorlage.vorlagen_id)
+        return predict_and_store
+
+    def test_task_runs_for_complete_canton_with_few_gemeinden(self):
+        from abst.models import Gemeinde
+
+        # Smallest case: a canton that has fewer Gemeinden than the usual
+        # threshold of three known results.
+        Gemeinde.objects.filter(geo_id=2702).delete()
+
+        self._run_task([2701, 2703]).assert_called_once_with(self.vorlage.vorlagen_id)
+
+    def test_task_waits_for_more_results_in_partial_canton(self):
+        self._run_task([2701, 2703]).assert_not_called()

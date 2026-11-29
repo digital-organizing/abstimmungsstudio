@@ -6,6 +6,7 @@ from abst.models import Vorlage
 
 from .events import detect
 from .models import TickerEvent, TickerNote, TickerPost
+from .schema import DISMISS_REASON_MAX
 
 
 def last_published_post(vorlage: Vorlage) -> TickerPost | None:
@@ -21,6 +22,36 @@ def last_published_snapshot(vorlage: Vorlage) -> dict | None:
     return post.snapshot if post else None
 
 
+# Movement events carry the projection they saw in ``payload["yes"]``.
+MOVEMENT_KINDS = ("shift", "flip")
+
+
+def movement_baseline(vorlage: Vorlage) -> dict | None:
+    """The state the next movement event should be measured against.
+
+    Normally the last published post. But a dismissed shift or flip means the
+    session looked at that projection and found nothing to say, so later
+    movement counts from there. Otherwise a projection that settles 2 Pp. off
+    the last post fires a fresh shift on every new Gemeinde (Befund 9).
+    """
+    post = last_published_post(vorlage)
+    if post is None:
+        return None
+
+    dismissed = (
+        vorlage.ticker_events.filter(
+            status=TickerEvent.Status.DISMISSED,
+            kind__in=MOVEMENT_KINDS,
+            resolved_at__gt=post.created_at,
+        )
+        .order_by("-resolved_at")
+        .first()
+    )
+    if dismissed is None or dismissed.payload.get("yes") is None:
+        return post.snapshot
+    return {**post.snapshot, "projected_yes": dismissed.payload["yes"]}
+
+
 def sync_events(vorlage: Vorlage, snapshot: dict) -> list[TickerEvent]:
     """Run the detector and persist anything not seen before.
 
@@ -28,7 +59,7 @@ def sync_events(vorlage: Vorlage, snapshot: dict) -> list[TickerEvent]:
     which is what keeps a already-dismissed observation from coming back.
     """
 
-    candidates = detect(snapshot, last_published_snapshot(vorlage))
+    candidates = detect(snapshot, movement_baseline(vorlage))
     known = set(vorlage.ticker_events.values_list("key", flat=True))
 
     if snapshot.get("finished"):
@@ -110,7 +141,7 @@ def restore_post(post: TickerPost, by: str = "agent") -> TickerPost:
 
 def dismiss_event(event: TickerEvent, reason: str = "") -> TickerEvent:
     event.status = TickerEvent.Status.DISMISSED
-    event.dismiss_reason = reason
+    event.dismiss_reason = reason[:DISMISS_REASON_MAX]
     event.resolved_at = timezone.now()
     event.save(update_fields=["status", "dismiss_reason", "resolved_at"])
     return event

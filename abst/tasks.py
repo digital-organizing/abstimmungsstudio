@@ -3,8 +3,13 @@ import traceback
 
 from celery import shared_task
 
-from .models import Abstimmungstag
-from .predict import create_models, predict_and_store, prepare_predict_data
+from .models import Abstimmungstag, Vorlage
+from .predict import (
+    create_models,
+    predict_and_store,
+    prepare_predict_data,
+    scope_geo_ids,
+)
 from .store import (
     fetch_and_store_eidg,
     fetch_and_store_kantonal,
@@ -62,11 +67,17 @@ def fetch_active_votes():
 
 @shared_task
 def predict_results_task(vorlagen_id: int):
-    # Only run if there are more than 10 final results
     ja_values, bet_values, mask, geo_ids = prepare_predict_data(vorlagen_id)
     known_results = sum(1 for m in mask if not m)
 
-    if known_results > 2:
+    # A few results are too thin to extrapolate from, unless they are all
+    # there is: BS has three Gemeinden and often reports them in one batch.
+    scope = set(scope_geo_ids(Vorlage.objects.get(vorlagen_id=vorlagen_id)))
+    scope_complete = known_results > 0 and not any(
+        m for m, gid in zip(mask, geo_ids) if gid in scope
+    )
+
+    if known_results > 2 or scope_complete:
         predict_and_store(vorlagen_id)
         update_vorlage(vorlagen_id)
         # New projection means the ticker may have something to say. The

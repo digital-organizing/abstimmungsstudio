@@ -16,8 +16,9 @@ access to the Django box.
     ticker edit 42 --text "..."        fix a published entry
     ticker retract 42                  take it off the public page
     ticker note --text "Warte auf Winterthur"   remember across polls
+    ticker events --dismissed          what was dismissed, and why
 
-Every command takes --json for the raw payload.
+Every command takes --json for the raw payload, before or after the subcommand.
 """
 
 import argparse
@@ -71,6 +72,30 @@ def request(method, path, params=None, body=None):
 # ---------------------------------------------------------------- formatting
 
 
+def stimmen(value):
+    """Standesstimmen in Swiss notation: 20.5 -> 20,5, 20.0 -> 20."""
+    if value is None:
+        return "?"
+    return f"{value:g}".replace(".", ",")
+
+
+def staende_text(snapshot):
+    """Counted Staende first; upstream only as the official, lagging figure."""
+    staende = snapshot.get("staende")
+    official = f"{stimmen(snapshot.get('ja_staende'))}:{stimmen(snapshot.get('nein_staende'))}"
+    if not staende:
+        return f"Staende amtlich {official}"
+
+    counted = staende.get("counted") or {}
+    text = f"Staende ausgezaehlt {stimmen(counted.get('ja'))}:{stimmen(counted.get('nein'))}"
+    if counted.get("offen"):
+        text += f" (offen {stimmen(counted['offen'])})"
+    projected = staende.get("projected")
+    if projected:
+        text += f", hochgerechnet {stimmen(projected.get('ja'))}:{stimmen(projected.get('nein'))}"
+    return text + f", amtlich {official}"
+
+
 def result_line(snapshot):
     """The one line that says where a vote stands."""
     if not snapshot:
@@ -97,12 +122,30 @@ def result_line(snapshot):
         parts.append(f"Bet {bet:.1f}%")
 
     if snapshot.get("doppeltes_mehr"):
-        parts.append(f"Staende {snapshot.get('ja_staende')}:{snapshot.get('nein_staende')}")
+        parts.append(staende_text(snapshot))
 
     if snapshot.get("finished"):
         parts.append("ENDRESULTAT " + ("JA" if snapshot.get("angenommen") else "NEIN"))
 
     return " | ".join(parts)
+
+
+WARNINGS = {
+    "no_projection": "keine Hochrechnung trotz Auszaehlung -- Datenluecke, nicht warten",
+    "awaiting_official": "fertig ausgezaehlt, amtliche Bestaetigung steht aus",
+}
+
+
+def warning_lines(snapshot):
+    snapshot = snapshot or {}
+    lines = []
+    for code in snapshot.get("warnings") or []:
+        line = f"WARNUNG {WARNINGS.get(code, code)}"
+        since = snapshot.get("complete_since")
+        if code == "awaiting_official" and since:
+            line += f" (vollstaendig seit {since[11:16]})"
+        lines.append(line)
+    return lines
 
 
 def event_line(event):
@@ -151,6 +194,8 @@ def cmd_status(args):
                 meta.append(f"Snapshot {row['stale_minutes']} Min alt")
             print(f"    {' | '.join(meta)}")
 
+            for line in warning_lines(row["snapshot"]):
+                print(f"    {line}")
             for event in row["pending"]:
                 print(f"    OFFEN {event_line(event)}")
             print()
@@ -170,15 +215,28 @@ def cmd_brief(args):
         print(data["name"])
         print()
         print(f"STAND  {result_line(snapshot)}")
+        for line in warning_lines(snapshot):
+            print(f"       {line}")
         print()
 
         kantone = snapshot.get("kantone") or []
         if kantone:
             final = [k for k in kantone if k["status"] == "final"]
-            print(f"KANTONE ({len(final)}/{len(kantone)} definitiv)")
+            print(
+                f"KANTONE ({len(final)}/{len(kantone)} definitiv; "
+                "* ausgezaehlt, ~ teilweise, leer = nur Prognose; ½ = halbe Standesstimme)"
+            )
             for kanton in kantone:
-                flag = "*" if kanton["status"] == "final" else " "
-                print(f"  {flag} {kanton['kanton']:<3} {kanton['yes']}% Ja")
+                flag = {"final": "*", "partial": "~"}.get(kanton["status"], " ")
+                half = "½" if kanton.get("standesstimme") == 0.5 else " "
+                yes = kanton.get("yes")
+                yes_text = f"{yes}% Ja" if yes is not None else "noch keine Stimmen"
+                line = f"  {flag} {kanton['kanton']:<3}{half} {yes_text}"
+                if kanton["status"] == "partial" and kanton.get("counted_yes") is not None:
+                    line += f" hochgerechnet, {kanton['counted_yes']}% in den ausgezaehlten Gem."
+                elif kanton["status"] == "prediction":
+                    line += " (Prognose, noch nichts ausgezaehlt)"
+                print(line)
             print()
 
         large = snapshot.get("large") or []
@@ -285,6 +343,25 @@ def cmd_dismiss(args):
     emit(args, keys, lambda ks: print("Verworfen: " + ", ".join(ks)))
 
 
+def cmd_events(args):
+    status = "dismissed" if args.dismissed else args.status
+    events = request(
+        "GET", "/events", {"status": status, "vorlage_id": args.vorlage, "limit": args.limit}
+    )
+
+    def render(events):
+        if not events:
+            print("Keine Events")
+            return
+        for event in events:
+            when = (event.get("resolved_at") or event.get("detected_at") or "")[11:16]
+            print(f"{when} v{event.get('vorlage_id', '?')} {event_line(event)}")
+            if event.get("dismiss_reason"):
+                print(f"      Grund: {event['dismiss_reason']}")
+
+    emit(args, events, render)
+
+
 def cmd_note(args):
     if args.resolve:
         note = request("PATCH", f"/notes/{args.resolve}")
@@ -319,7 +396,21 @@ def build_parser():
         prog="ticker", description="Liveticker steuern (Abstimmungsstudio)"
     )
     parser.add_argument("--json", action="store_true", help="Rohdaten ausgeben")
-    sub = parser.add_subparsers(dest="command", required=True)
+
+    # --json also after the subcommand. SUPPRESS keeps the subparser from
+    # resetting a --json given before it.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help="Rohdaten ausgeben"
+    )
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    class Sub:
+        def add_parser(self, name, **kwargs):
+            return subparsers.add_parser(name, parents=[common], **kwargs)
+
+    sub = Sub()
 
     p = sub.add_parser("status", help="Stand aller Vorlagen + offene Events")
     p.add_argument("--date", help="Abstimmungstag YYYY-MM-DD")
@@ -341,7 +432,7 @@ def build_parser():
 
     p = sub.add_parser("posts", help="Publizierte Eintraege auflisten")
     p.add_argument("--vorlage", type=int)
-    p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--limit", type=int, default=20, help="Hoechstens so viele (Standard 20)")
     p.add_argument("--all", action="store_true", help="Auch zurueckgezogene")
     p.set_defaults(func=cmd_posts)
 
@@ -362,6 +453,15 @@ def build_parser():
     p.add_argument("key", nargs="+")
     p.add_argument("--reason", default="")
     p.set_defaults(func=cmd_dismiss)
+
+    p = sub.add_parser("events", help="Behandelte Events mit Begruendung")
+    p.add_argument("--vorlage", type=int)
+    p.add_argument(
+        "--status", choices=["pending", "posted", "dismissed"], help="Nur diesen Status"
+    )
+    p.add_argument("--dismissed", action="store_true", help="Kurz fuer --status dismissed")
+    p.add_argument("--limit", type=int, default=50, help="Hoechstens so viele (Standard 50)")
+    p.set_defaults(func=cmd_events)
 
     p = sub.add_parser("note", help="Interne Notizen (nicht oeffentlich)")
     p.add_argument("--text")

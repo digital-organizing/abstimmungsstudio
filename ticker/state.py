@@ -7,6 +7,8 @@ is what gets shown to the agent, so it has to stay readable.
 
 import datetime
 
+import polars as pl
+
 from abst.models import Gemeinde, Kanton, Vorlage
 from abst.store import (
     get_abst_results,
@@ -54,8 +56,14 @@ def _gemeinde_names(vorlage: Vorlage) -> dict[int, str]:
     return dict(gemeinden.values_list("geo_id", "name"))
 
 
-def _kanton_shorts() -> dict[int, str]:
-    return dict(Kanton.objects.values_list("kanton_id", "short"))
+def _kanton_meta() -> dict[int, tuple[str, int]]:
+    """kanton_id -> (short, stimmen). ``stimmen`` is 2 for a full canton."""
+    return {
+        kanton_id: (short, stimmen)
+        for kanton_id, short, stimmen in Kanton.objects.values_list(
+            "kanton_id", "short", "stimmen"
+        )
+    }
 
 
 def _counting(results) -> dict:
@@ -133,7 +141,15 @@ def _outliers(residual_rows: list[dict]) -> list[dict]:
     ]
 
 
-def _kantone(vorlage: Vorlage, shorts: dict[int, str]) -> list[dict]:
+def _kantone(vorlage: Vorlage, meta: dict[int, tuple[str, int]]) -> list[dict]:
+    """One row per canton.
+
+    Influx sums a canton's counted Gemeinden (status ``final``) and its
+    predicted ones (``prediction``) into separate rows, so a half-counted
+    canton shows up twice. Listing both as they were made a partial count
+    read like a stale duplicate (Befund 4). Merge them instead: ``yes`` is the
+    canton's projected result, ``counted_yes`` only what is really counted.
+    """
     if vorlage.kantonal:
         return []
 
@@ -141,28 +157,114 @@ def _kantone(vorlage: Vorlage, shorts: dict[int, str]) -> list[dict]:
     if df is None or df.is_empty():
         return []
 
-    out = []
+    merged: dict[int, dict] = {}
     for row in df.to_dicts():
         try:
             kanton_id = int(row["kanton"])
         except (TypeError, ValueError):
             continue
+        entry = merged.setdefault(
+            kanton_id, {"ja": 0, "nein": 0, "counted_ja": 0, "counted_nein": 0, "statuses": set()}
+        )
         ja = row.get("ja_stimmen") or 0
         nein = row.get("nein_stimmen") or 0
-        total = ja + nein
+        entry["ja"] += ja
+        entry["nein"] += nein
+        entry["statuses"].add(row.get("status"))
+        if row.get("status") == "final":
+            entry["counted_ja"] += ja
+            entry["counted_nein"] += nein
+
+    out = []
+    for kanton_id, entry in merged.items():
+        total = entry["ja"] + entry["nein"]
+        counted = entry["counted_ja"] + entry["counted_nein"]
+        if entry["statuses"] == {"final"}:
+            status = "final"
+        elif "final" in entry["statuses"]:
+            status = "partial"
+        else:
+            status = "prediction"
+        short, stimmen = meta.get(kanton_id, (str(kanton_id), 2))
         out.append(
             {
-                "kanton": shorts.get(kanton_id, str(kanton_id)),
-                "status": row.get("status"),
-                "yes": _round(100.0 * ja / total if total else None, 1),
+                "kanton": short,
+                "status": status,
+                "standesstimme": stimmen / 2,
+                "yes": _round(100.0 * entry["ja"] / total if total else None, 1),
+                "counted_yes": _round(
+                    100.0 * entry["counted_ja"] / counted if counted else None, 1
+                ),
             }
         )
     out.sort(key=lambda r: r["kanton"])
     return out
 
 
-def build_snapshot(vorlage: Vorlage) -> dict:
-    """Current state of one Vorlage. Safe to call on a vote with no results."""
+def _staende(kantone: list[dict]) -> dict | None:
+    """Ständemehr from the canton rows, not the upstream ``ja_staende``.
+
+    Upstream only moves once a canton is officially confirmed, which lags the
+    count by an hour and more (Befund 6). ``counted`` uses fully counted
+    cantons only; ``projected`` all of them, on their projected result.
+    """
+    if not kantone:
+        return None
+
+    counted = {"ja": 0.0, "nein": 0.0, "offen": 0.0}
+    projected = {"ja": 0.0, "nein": 0.0}
+    for row in kantone:
+        weight = row.get("standesstimme", 1.0)
+        yes = row.get("yes")
+        if row.get("status") == "final" and yes is not None:
+            counted["ja" if yes > 50.0 else "nein"] += weight
+        else:
+            counted["offen"] += weight
+        if yes is not None:
+            projected["ja" if yes > 50.0 else "nein"] += weight
+    return {"counted": counted, "projected": projected}
+
+
+# Warnings are for states that are wrong or stuck but produce no event, so the
+# session never hears about them otherwise.
+NO_PROJECTION_MIN_SHARE = 10.0
+AWAITING_OFFICIAL_MINUTES = 30
+
+
+def _complete(snapshot: dict) -> bool:
+    total = snapshot.get("gemeinden_total") or 0
+    return total > 0 and (snapshot.get("gemeinden_final") or 0) >= total
+
+
+def snapshot_warnings(snapshot: dict, now: datetime.datetime | None = None) -> list[str]:
+    """Codes for the session: ``no_projection``, ``awaiting_official``.
+
+    Recomputed on every read as well, because ``awaiting_official`` depends on
+    the clock and a finished count produces no new results to refresh on.
+    """
+    warnings = []
+    if (
+        snapshot.get("projected_yes") is None
+        and (snapshot.get("counted_share") or 0.0) >= NO_PROJECTION_MIN_SHARE
+    ):
+        # Befund 1: GE and SH sat fully counted without a single event.
+        warnings.append("no_projection")
+
+    since = snapshot.get("complete_since")
+    if since and not snapshot.get("finished"):
+        now = now or datetime.datetime.now()
+        waited = now - datetime.datetime.fromisoformat(since)
+        if waited >= datetime.timedelta(minutes=AWAITING_OFFICIAL_MINUTES):
+            warnings.append("awaiting_official")
+    return warnings
+
+
+def build_snapshot(vorlage: Vorlage, previous: dict | None = None) -> dict:
+    """Current state of one Vorlage. Safe to call on a vote with no results.
+
+    ``previous`` is the last cached snapshot, used to remember since when the
+    count has been complete.
+    """
 
     snapshot = {
         "vorlage_id": vorlage.vorlagen_id,
@@ -184,8 +286,11 @@ def build_snapshot(vorlage: Vorlage) -> dict:
         "mae": None,
         "projected_bet": None,
         "kantone": [],
+        "staende": None,
         "large": [],
         "outliers": [],
+        "complete_since": None,
+        "warnings": [],
         "ts": datetime.datetime.now().isoformat(timespec="seconds"),
     }
 
@@ -193,15 +298,24 @@ def build_snapshot(vorlage: Vorlage) -> dict:
     if results is None or results.is_empty():
         return snapshot
 
-    snapshot.update(_counting(results))
-
     residual_rows = get_residuals_data(vorlage.vorlagen_id) or []
+
+    # Results also carry sub-municipal units (Zürich's Stadtkreise next to
+    # Zürich itself, GE 9250). Counted as Gemeinden they double the electorate,
+    # show up as bare ids and fake patterns (Befund 3), so keep only real
+    # Gemeinden. Skipped if the stand has no Gemeinden at all.
+    names = _gemeinde_names(vorlage)
+    if names:
+        results = results.filter(pl.col("geo_id").is_in(list(names)))
+        residual_rows = [r for r in residual_rows if r.get("geo_id") in names]
+
+    snapshot.update(_counting(results))
     residuals = {r["geo_id"]: r for r in residual_rows}
 
-    names = _gemeinde_names(vorlage)
     snapshot["large"] = _large_gemeinden(results, names, residuals)
     snapshot["outliers"] = _outliers(residual_rows)
-    snapshot["kantone"] = _kantone(vorlage, _kanton_shorts())
+    snapshot["kantone"] = _kantone(vorlage, _kanton_meta())
+    snapshot["staende"] = _staende(snapshot["kantone"])
 
     timeline = get_national_timeline(vorlage.vorlagen_id) or []
     if timeline:
@@ -216,6 +330,10 @@ def build_snapshot(vorlage: Vorlage) -> dict:
                 "projected_bet": _round(latest.get("projected_stimmbeteiligung"), 1),
             }
         )
+
+    if _complete(snapshot):
+        snapshot["complete_since"] = (previous or {}).get("complete_since") or snapshot["ts"]
+    snapshot["warnings"] = snapshot_warnings(snapshot)
 
     return snapshot
 

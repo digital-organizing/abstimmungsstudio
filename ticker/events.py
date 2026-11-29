@@ -46,11 +46,25 @@ def _decided(snapshot) -> bool:
     return (lo > 50.0 and hi > 50.0) or (lo < 50.0 and hi < 50.0)
 
 
+def _staende_counted(snapshot) -> tuple[float, float]:
+    """Standesstimmen of fully counted cantons.
+
+    Read from the canton rows (``ticker.state._staende``); the upstream
+    ``ja_staende`` trails the count by hours (Befund 6) and is only the
+    fallback for snapshots from before that existed.
+    """
+    staende = snapshot.get("staende")
+    if staende and staende.get("counted"):
+        counted = staende["counted"]
+        return counted.get("ja") or 0, counted.get("nein") or 0
+    return snapshot.get("ja_staende") or 0, snapshot.get("nein_staende") or 0
+
+
 def _staende_needed(snapshot) -> bool:
     """Federal votes with doppeltes Mehr can pass the people but fail the cantons."""
     if not snapshot.get("doppeltes_mehr"):
         return False
-    ja, nein = snapshot.get("ja_staende") or 0, snapshot.get("nein_staende") or 0
+    ja, nein = _staende_counted(snapshot)
     if ja + nein < 10:  # too early to read anything into it
         return False
     yes = snapshot.get("projected_yes")
@@ -65,7 +79,9 @@ def detect(snapshot: dict, previous: dict | None) -> list[dict]:
     """Candidate events, most important first.
 
     ``previous`` is the snapshot stored on the last published post for this
-    Vorlage, or None if nothing has been posted yet. Keys are stable: the caller
+    Vorlage, with its projection moved to the last dismissed shift or flip if
+    there is a later one (``service.movement_baseline``), or None if nothing
+    has been posted yet. Keys are stable: the caller
     persists them and never surfaces the same key twice.
     """
 
@@ -148,15 +164,20 @@ def detect(snapshot: dict, previous: dict | None) -> list[dict]:
         )
 
     if _staende_needed(snapshot):
+        ja, nein = _staende_counted(snapshot)
+        # Can decide a federal vote on its own, so it bypasses the cooldown
+        # like flip and decided do (Befund 8).
         events.append(
             _event(
                 "staende_split",
                 "staende_split",
-                SEVERITY_SHOULD,
+                SEVERITY_MUST,
                 f"Volksmehr und Ständemehr laufen auseinander "
-                f"({snapshot.get('ja_staende')} zu {snapshot.get('nein_staende')} Stände)",
-                ja_staende=snapshot.get("ja_staende"),
-                nein_staende=snapshot.get("nein_staende"),
+                f"({ja:g} zu {nein:g} Stände aus ausgezählten Kantonen)",
+                ja_staende=ja,
+                nein_staende=nein,
+                ja_staende_amtlich=snapshot.get("ja_staende"),
+                nein_staende_amtlich=snapshot.get("nein_staende"),
             )
         )
 

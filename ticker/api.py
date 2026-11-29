@@ -11,6 +11,7 @@ is cheap.
 import datetime
 
 from django.conf import settings
+from django.db.models import F
 from ninja import Router
 from ninja.errors import HttpError
 from ninja.security import HttpBearer
@@ -23,6 +24,7 @@ from .models import TickerEvent, TickerNote, TickerPost, TickerState
 from .schema import (
     BriefOut,
     DismissIn,
+    EventLogOut,
     NoteIn,
     NoteOut,
     PostIn,
@@ -30,7 +32,7 @@ from .schema import (
     PostPatchIn,
     StatusOut,
 )
-from .state import active_vorlagen, short_name
+from .state import active_vorlagen, short_name, snapshot_warnings
 from .timeutil import iso
 
 # Posting twice in quick succession needs a severity-3 event or an explicit
@@ -96,7 +98,10 @@ def _snapshot_of(vorlage: Vorlage) -> tuple[dict, datetime.datetime | None]:
     state = TickerState.objects.filter(vorlage=vorlage).first()
     if state is None:
         return {}, None
-    return state.snapshot, state.updated_at
+    # awaiting_official depends on the clock, not on new results, so the
+    # stored warnings can be stale by the time anyone reads them.
+    snapshot = {**state.snapshot, "warnings": snapshot_warnings(state.snapshot)}
+    return snapshot, state.updated_at
 
 
 @router.get("/status", response=list[StatusOut])
@@ -114,7 +119,9 @@ def get_status(request, date: str | None = None, open_only: bool = False):
         snapshot, updated_at = _snapshot_of(vorlage)
         pending = list(service.pending_events(vorlage))
 
-        if open_only and not pending:
+        # A warning is open work too: a Vorlage stuck without a projection
+        # has no events, and hiding it is how GE and SH went unreported.
+        if open_only and not pending and not snapshot.get("warnings"):
             continue
 
         last = service.last_published_post(vorlage)
@@ -243,6 +250,31 @@ def dismiss(request, vorlagen_id: int, payload: DismissIn):
         service.dismiss_event(event, payload.reason)
         dismissed.append(key)
     return dismissed
+
+
+@router.get("/events", response=list[EventLogOut])
+def list_events(
+    request, vorlage_id: int | None = None, status: str | None = None, limit: int = 50
+):
+    """Handled and open events, newest decision first: what was dismissed, and why."""
+    events = TickerEvent.objects.select_related("vorlage").order_by(
+        F("resolved_at").desc(nulls_last=True), "-detected_at"
+    )
+    if vorlage_id:
+        events = events.filter(vorlage__vorlagen_id=vorlage_id)
+    if status:
+        if status not in TickerEvent.Status.values:
+            raise HttpError(400, "status muss pending, posted oder dismissed sein")
+        events = events.filter(status=status)
+    return [
+        {
+            **_event_out(e),
+            "vorlage_id": e.vorlage.vorlagen_id,
+            "resolved_at": iso(e.resolved_at),
+            "dismiss_reason": e.dismiss_reason,
+        }
+        for e in events[:limit]
+    ]
 
 
 @router.get("/notes", response=list[NoteOut])

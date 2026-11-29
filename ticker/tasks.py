@@ -15,7 +15,8 @@ from .models import TickerState
 
 def refresh(vorlage: Vorlage) -> TickerState:
     """Rebuild the cached snapshot for one Vorlage and detect new events."""
-    snapshot = build_snapshot(vorlage)
+    previous = TickerState.objects.filter(vorlage=vorlage).first()
+    snapshot = build_snapshot(vorlage, previous.snapshot if previous else None)
 
     state, _ = TickerState.objects.update_or_create(
         vorlage=vorlage,

@@ -179,10 +179,12 @@ def build_snapshot(vorlage: Vorlage) -> dict:
         snapshot["kantone"] = [
             {
                 "kanton": short,
-                "status": "final" if idx < config["share"] / 100.0 * 26 else "predicted",
-                "yes": round(projected + rng.uniform(-14, 14), 1),
+                "status": "final" if idx < config["share"] / 100.0 * 26 else "prediction",
+                "yes": yes,
+                "counted_yes": yes if idx < config["share"] / 100.0 * 26 else None,
             }
             for idx, short in enumerate(KANTON_SHORTS)
+            for yes in [round(projected + rng.uniform(-14, 14), 1)]
         ]
 
     return snapshot
