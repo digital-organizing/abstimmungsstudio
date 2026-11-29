@@ -52,7 +52,7 @@ Residuen, deshalb wird er serverseitig gebaut und nur gelesen.
 | `flip` | 3 | Hochrechnung wechselt die Seite |
 | `first_signal` | 2 | erste Hochrechnung ab 3 % ausgezählt |
 | `city_in` | 2 | grosse Gemeinde (≥ 3 % der Stimmberechtigten) definitiv |
-| `staende_split` | 2 | Volksmehr und Ständemehr laufen auseinander |
+| `staende_split` | 3 | Volksmehr und Ständemehr laufen auseinander |
 | `shift` | 1 | ≥ 1,5 Pp. Bewegung seit dem letzten Post |
 | `outlier` | 1 | ≥ 4 Pp. Abweichung von der Erwartung, ≥ 3000 Stimmberechtigte |
 

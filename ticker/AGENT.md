@@ -77,8 +77,8 @@ Meldung schreiben, die den Irrtum benennt. Zurückziehen nur bei echten Fehlern
 ## Grenzen
 
 - Ein Cooldown von 10 Minuten pro Vorlage. Events mit Severity 3 (`final`,
-  `decided`, `flip`) umgehen ihn automatisch. `--force` nur, wenn du begründen
-  kannst, warum es nicht warten kann.
+  `decided`, `flip`, `staende_split`) umgehen ihn automatisch. `--force` nur,
+  wenn du begründen kannst, warum es nicht warten kann.
 - Rechne nichts selber. Alle Zahlen kommen aus `ticker brief`. Wenn eine Zahl
   fehlt, schreib ohne sie.
 - Erfinde keine Namen von Gemeinden, Kantonen oder Vorlagen.
