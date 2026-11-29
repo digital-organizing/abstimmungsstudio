@@ -1,6 +1,7 @@
 import polars as pl
 from typing import Literal
 
+from django.db.models import Q
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from ninja import Router, Schema
@@ -392,124 +393,179 @@ def export_scatter_xlsx(
     return response
 
 
-class ManualResultInputSchema(Schema):
+class ManualVorlageResultSchema(Schema):
     vorlage_id: int
-    geo_id: int
     ja_stimmen: int
     nein_stimmen: int
+
+
+class ManualResultsInputSchema(Schema):
+    """One Gemeinde's results for all Vorlagen of the day, as it reports them."""
+
+    geo_id: int
     anzahl_stimmberechtigte: int
+    results: list[ManualVorlageResultSchema]
 
 
-@router.post("manual-result", auth=django_auth)
-@csrf_exempt
-def post_manual_result(request, data: ManualResultInputSchema):
-    latest_tag = Abstimmungstag.objects.order_by("-date").first()
-    if not latest_tag:
+def _manual_entry_tag() -> Abstimmungstag:
+    tag = Abstimmungstag.objects.order_by("-date").first()
+    if not tag:
         raise HttpError(400, "Keine Abstimmungstage vorhanden.")
+    return tag
 
-    try:
-        vorlage = Vorlage.objects.get(vorlagen_id=data.vorlage_id)
-    except Vorlage.DoesNotExist:
-        raise HttpError(404, "Vorlage nicht gefunden.")
 
-    if vorlage.tag != latest_tag:
-        raise HttpError(400, "Manuelle Erfassung ist nur für den aktuellsten Abstimmungstag erlaubt.")
+def _manual_location(tag: Abstimmungstag, geo_id: int) -> tuple[str, str, int]:
+    """Name, Kanton and kanton_id of a Gemeinde or Zählkreis of the tag's stand."""
+    gemeinde = Gemeinde.objects.filter(geo_id=geo_id, stand=tag.stand).first()
+    if gemeinde:
+        return gemeinde.name, gemeinde.kanton, gemeinde.kanton_id
+    zaehlkreis = (
+        Zaehlkreis.objects.select_related("gemeinde")
+        .filter(geo_id=geo_id, gemeinde__stand=tag.stand)
+        .first()
+    )
+    if not zaehlkreis:
+        raise HttpError(400, "Ungültige Gemeinde/Zählkreis für diesen Abstimmungstag.")
+    return zaehlkreis.name, zaehlkreis.gemeinde.kanton, zaehlkreis.gemeinde.kanton_id
 
-    # Find location
-    gemeinde = Gemeinde.objects.filter(geo_id=data.geo_id, stand=latest_tag.stand).first()
-    zaehlkreis = None
-    if not gemeinde:
-        zaehlkreis = Zaehlkreis.objects.filter(geo_id=data.geo_id, gemeinde__stand=latest_tag.stand).first()
-        if not zaehlkreis:
-            raise HttpError(400, "Ungültige Gemeinde/Zählkreis für diesen Abstimmungstag.")
-        kanton_id = zaehlkreis.gemeinde.kanton_id
-        kanton_name = zaehlkreis.gemeinde.kanton
-        geo_name = zaehlkreis.name
+
+def _manual_vorlagen(tag: Abstimmungstag, kanton_id: int):
+    """The Vorlagen a Gemeinde votes on: all federal ones and its canton's."""
+    kanton = Kanton.objects.filter(kanton_id=kanton_id).first()
+    vorlagen = Vorlage.objects.filter(tag=tag)
+    if kanton:
+        vorlagen = vorlagen.filter(Q(kantonal=False) | Q(region=kanton.short))
     else:
-        kanton_id = gemeinde.kanton_id
-        kanton_name = gemeinde.kanton
-        geo_name = gemeinde.name
+        vorlagen = vorlagen.filter(kantonal=False)
+    return vorlagen.order_by("kantonal", "vorlagen_id")
 
-    total_votes = data.ja_stimmen + data.nein_stimmen
-    if data.anzahl_stimmberechtigte < 0:
-        raise HttpError(400, "Anzahl Stimmberechtigte darf nicht negativ sein.")
-    if data.ja_stimmen < 0 or data.nein_stimmen < 0:
-        raise HttpError(400, "Stimmen dürfen nicht negativ sein.")
 
-    stimmbeteiligung = (total_votes / data.anzahl_stimmberechtigte * 100) if data.anzahl_stimmberechtigte > 0 else 0.0
-    ja_prozent = (data.ja_stimmen / total_votes * 100) if total_votes > 0 else 0.0
+@router.get("manual-results/{geo_id}", auth=django_auth)
+def get_manual_results(request, geo_id: int):
+    """Everything the form needs for one Gemeinde: its Vorlagen and what is stored."""
+    tag = _manual_entry_tag()
+    _name, _kanton, kanton_id = _manual_location(tag, geo_id)
 
+    rows = []
+    stimmberechtigte = None
+    for vorlage in _manual_vorlagen(tag, kanton_id):
+        row = {
+            "vorlage_id": vorlage.vorlagen_id,
+            "name": vorlage.name,
+            "region": vorlage.region or "CH",
+            "exists": False,
+            "status": None,
+            "ja_stimmen": None,
+            "nein_stimmen": None,
+        }
+        results = get_abst_results(vorlage.vorlagen_id)
+        if results is not None:
+            found = results.filter(pl.col("geo_id") == geo_id)
+            if not found.is_empty():
+                stored = found.to_dicts()[0]
+                # A prediction row is the model's guess, not something to edit.
+                if stored.get("status") == "final":
+                    row.update(
+                        exists=True,
+                        status="final",
+                        ja_stimmen=stored.get("ja_stimmen"),
+                        nein_stimmen=stored.get("nein_stimmen"),
+                    )
+                    stimmberechtigte = stimmberechtigte or stored.get("anzahl_stimmberechtigte")
+        rows.append(row)
+
+    if not stimmberechtigte:
+        from abst.store import get_stimmberechtigte
+
+        try:
+            df_stimm = get_stimmberechtigte()
+            found = df_stimm.filter(pl.col("geo_id") == geo_id) if df_stimm is not None else None
+            if found is not None and not found.is_empty():
+                stimmberechtigte = int(found.to_dicts()[0]["anzahl_stimmberechtigte"])
+        except Exception:
+            pass
+
+    return {"anzahl_stimmberechtigte": stimmberechtigte, "vorlagen": rows}
+
+
+@router.post("manual-results", auth=django_auth)
+@csrf_exempt
+def post_manual_results(request, data: ManualResultsInputSchema):
+    """Store one Gemeinde's results for several Vorlagen at once.
+
+    Everything is checked before anything is written, so a typo in one row
+    does not leave the Gemeinde half entered.
+    """
     import datetime
-    from abst.schema import GemeindeResult, Result
+    import logging
+
+    from abst.schema import Result
     from abst.store import store_results, update_vorlage
     from abst.tasks import predict_results_task
 
-    res = GemeindeResult(
-        timestamp=datetime.datetime.now().timestamp(),
-        geo_id=data.geo_id,
-        vorlage_id=data.vorlage_id,
-        geo_name=geo_name,
-        kanton=kanton_name,
-        kanton_id=kanton_id,
-        result=Result(
-            final=True,
-            ja_stimmen=data.ja_stimmen,
-            nein_stimmen=data.nein_stimmen,
-            anzahl_stimmberechtigte=data.anzahl_stimmberechtigte,
-            stimmbeteiligung=stimmbeteiligung,
-            ja_prozent=ja_prozent,
+    tag = _manual_entry_tag()
+    geo_name, kanton_name, kanton_id = _manual_location(tag, data.geo_id)
+    allowed = {v.vorlagen_id for v in _manual_vorlagen(tag, kanton_id)}
+
+    if not data.results:
+        raise HttpError(400, "Keine Resultate angegeben.")
+    if data.anzahl_stimmberechtigte < 0:
+        raise HttpError(400, "Anzahl Stimmberechtigte darf nicht negativ sein.")
+
+    seen = set()
+    for entry in data.results:
+        if entry.vorlage_id not in allowed:
+            raise HttpError(400, f"Vorlage {entry.vorlage_id} wird in dieser Gemeinde nicht abgestimmt.")
+        if entry.vorlage_id in seen:
+            raise HttpError(400, f"Vorlage {entry.vorlage_id} ist doppelt angegeben.")
+        seen.add(entry.vorlage_id)
+        if entry.ja_stimmen < 0 or entry.nein_stimmen < 0:
+            raise HttpError(400, "Stimmen dürfen nicht negativ sein.")
+        if entry.ja_stimmen + entry.nein_stimmen > data.anzahl_stimmberechtigte:
+            raise HttpError(
+                400,
+                f"Vorlage {entry.vorlage_id}: Ja und Nein zusammen übersteigen die Stimmberechtigten.",
+            )
+
+    timestamp = datetime.datetime.now().timestamp()
+    stimm = data.anzahl_stimmberechtigte
+    results = []
+    for entry in data.results:
+        total = entry.ja_stimmen + entry.nein_stimmen
+        results.append(
+            GemeindeResult(
+                timestamp=timestamp,
+                geo_id=data.geo_id,
+                vorlage_id=entry.vorlage_id,
+                geo_name=geo_name,
+                kanton=kanton_name,
+                kanton_id=kanton_id,
+                result=Result(
+                    final=True,
+                    ja_stimmen=entry.ja_stimmen,
+                    nein_stimmen=entry.nein_stimmen,
+                    anzahl_stimmberechtigte=stimm,
+                    stimmbeteiligung=(total / stimm * 100) if stimm > 0 else 0.0,
+                    ja_prozent=(entry.ja_stimmen / total * 100) if total > 0 else 0.0,
+                ),
+            )
         )
-    )
-    store_results([res])
+    store_results(results)
 
-    # Update the stats synchronously so the current numbers update immediately
-    update_vorlage(data.vorlage_id)
-
-    # Queue background prediction task
-    try:
-        predict_results_task.delay(data.vorlage_id)
-    except Exception as e:
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.warning(f"Failed to queue prediction task, running synchronously: {e}")
+    logger = logging.getLogger(__name__)
+    for entry in data.results:
+        # Current numbers update immediately; the projection follows in the worker.
+        update_vorlage(entry.vorlage_id)
         try:
-            predict_results_task(data.vorlage_id)
-        except Exception as sync_exc:
-            logger.error(f"Failed to run prediction task synchronously: {sync_exc}")
+            predict_results_task.delay(entry.vorlage_id)
+        except Exception as e:
+            logger.warning(f"Failed to queue prediction task, running synchronously: {e}")
+            try:
+                predict_results_task(entry.vorlage_id)
+            except Exception as sync_exc:
+                logger.error(f"Failed to run prediction task synchronously: {sync_exc}")
 
-    return {"success": True}
-
-
-@router.get("vorlagen/{vorlage_id}/gemeinden/{geo_id}/result", auth=django_auth)
-def get_gemeinde_result(request, vorlage_id: int, geo_id: int):
-    results = get_abst_results(vorlage_id)
-    if results is not None:
-        row = results.filter(pl.col("geo_id") == geo_id)
-        if not row.is_empty():
-            res_dict = row.to_dicts()[0]
-            return {
-                "exists": True,
-                "ja_stimmen": res_dict.get("ja_stimmen", 0),
-                "nein_stimmen": res_dict.get("nein_stimmen", 0),
-                "anzahl_stimmberechtigte": res_dict.get("anzahl_stimmberechtigte", 0),
-                "status": res_dict.get("status", "prediction")
-            }
-    
-    # Try to pre-fill eligible voters from get_stimmberechtigte if not found
-    from abst.store import get_stimmberechtigte
-    try:
-        df_stimm = get_stimmberechtigte()
-        if df_stimm is not None:
-            row_stimm = df_stimm.filter(pl.col("geo_id") == geo_id)
-            if not row_stimm.is_empty():
-                return {
-                    "exists": False,
-                    "anzahl_stimmberechtigte": int(row_stimm.to_dicts()[0].get("anzahl_stimmberechtigte", 0))
-                }
-    except Exception:
-        pass
-
-    return {"exists": False}
+    return {"saved": [entry.vorlage_id for entry in data.results]}
 
 
 @router.post(

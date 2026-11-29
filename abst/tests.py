@@ -1069,3 +1069,69 @@ class CantonalSummaryTests(TestCase):
 
     def test_task_waits_for_more_results_in_partial_canton(self):
         self._run_task([2701, 2703]).assert_not_called()
+
+
+class ManualResultsTests(TestCase):
+    """The form enters a Gemeinde's results for every Vorlage of the day at once."""
+
+    def setUp(self):
+        import datetime
+
+        from django.contrib.auth.models import User
+
+        from abst.models import Abstimmungstag, Gemeinde, GeoStand, Kanton, Vorlage
+
+        stand = GeoStand.objects.create(url="http://test", date=datetime.date(2026, 1, 1))
+        Kanton.objects.create(name="Basel-Stadt", short="BS", kanton_id=12)
+        Kanton.objects.create(name="Zürich", short="ZH", kanton_id=1)
+        Gemeinde.objects.create(name="Riehen", geo_id=2703, kanton="BS", kanton_id=12, stand=stand)
+        tag = Abstimmungstag.objects.create(date=datetime.date(2026, 11, 29), name="Test", stand=stand)
+        for vorlagen_id, region, kantonal in ((7001, "CH", False), (7002, "BS", True), (7003, "ZH", True)):
+            Vorlage.objects.create(
+                name=str(vorlagen_id), vorlagen_id=vorlagen_id, tag=tag, region=region, kantonal=kantonal
+            )
+        self.client.force_login(User.objects.create_user("redaktion"))
+
+    def _post(self, results):
+        with (
+            patch("abst.store.store_results") as store_results,
+            patch("abst.store.update_vorlage"),
+            patch("abst.tasks.predict_results_task") as task,
+        ):
+            response = self.client.post(
+                "/api/abst/manual-results",
+                data={"geo_id": 2703, "anzahl_stimmberechtigte": 1000, "results": results},
+                content_type="application/json",
+            )
+        return response, store_results, task
+
+    def test_lists_federal_and_own_canton_vorlagen(self):
+        with (
+            patch("abst.api.get_abst_results", return_value=None),
+            patch("abst.store.get_stimmberechtigte", return_value=None),
+        ):
+            response = self.client.get("/api/abst/manual-results/2703")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([v["vorlage_id"] for v in response.json()["vorlagen"]], [7001, 7002])
+
+    def test_stores_all_vorlagen_of_the_gemeinde_in_one_request(self):
+        response, store_results, task = self._post([
+            {"vorlage_id": 7001, "ja_stimmen": 300, "nein_stimmen": 200},
+            {"vorlage_id": 7002, "ja_stimmen": 100, "nein_stimmen": 400},
+        ])
+
+        self.assertEqual(response.status_code, 200)
+        stored = {r.vorlage_id: r.result.ja_prozent for r in store_results.call_args.args[0]}
+        self.assertEqual(stored, {7001: 60.0, 7002: 20.0})
+        self.assertEqual({c.args[0] for c in task.delay.call_args_list}, {7001, 7002})
+
+    def test_another_cantons_vorlage_rejects_the_whole_entry(self):
+        response, store_results, _task = self._post([
+            {"vorlage_id": 7001, "ja_stimmen": 300, "nein_stimmen": 200},
+            {"vorlage_id": 7003, "ja_stimmen": 100, "nein_stimmen": 400},
+        ])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("7003", response.json()["detail"])
+        store_results.assert_not_called()
