@@ -987,6 +987,25 @@ class CantonalSummaryTests(TestCase):
         yes = sum(voters[g] * self.GEMEINDEN[g][1] / 100 for g in geo_ids)
         return yes / sum(voters.values()) * 100
 
+    def test_open_gemeinden_follow_the_large_counted_ones(self):
+        from abst import predict
+
+        # Feature scale like the real SVD components, so alpha stays minor.
+        n = len(self.GEMEINDEN)
+        predict._projection_cache[self.tag.id] = (np.full((n, 1), 100.0), np.full((n, 1), 100.0))
+
+        with (
+            patch("abst.predict.get_abst_results", return_value=self._results([2701, 2702])),
+            patch("abst.predict.get_stimmberechtigte", return_value=self._stimmberechtigte()),
+        ):
+            results = predict.predict_results(self.vorlage.vorlagen_id)
+
+        riehen = next(r for r in results if r.geo_id == 2703)
+        # Törbel on 29.11.2026: 424 Stimmberechtigte moved the KMG projection
+        # by 4.5 Pp. Basel (150'000, 60 %) has to outweigh Bettingen
+        # (1'000, 40 %); an unweighted fit lands near their plain mean of 50.
+        self.assertGreater(riehen.result.ja_prozent, 57.0)
+
     def test_whole_canton_in_one_batch_writes_summary(self):
         store_results, store_summary = self._run_predict_and_store([2701, 2702, 2703])
 
