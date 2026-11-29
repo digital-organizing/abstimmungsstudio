@@ -65,8 +65,37 @@ def scope_geo_ids(vorlage: Vorlage) -> list[int]:
     return get_geo_id_list(vorlage.tag.stand)
 
 
+# Replayed on 38 federal votes (manage.py replay_predictions): with alpha 50
+# and every Gemeinde counting the same, the first Gemeinde from a new region
+# pinned whole components on its own. Törbel (424 Stimmberechtigte) moved the
+# KMG projection by 4.5 Pp. on 29.11.2026. Weighting by electorate and alpha
+# 500 halved the jumps and lowered the error at every stage from ten Gemeinden.
+RIDGE_ALPHA = 500.0
+
+
+def fit_ridge(basis_known, y_known, weights=None, alpha: float = RIDGE_ALPHA):
+    """Coefficients of a ridge regression, weighted by electorate if given.
+
+    ``y_known`` may hold one column per target. Weights are scaled to mean 1,
+    so ``alpha`` means the same with and without them.
+    """
+    w = np.ones(len(basis_known))
+    if weights is not None:
+        weights = np.asarray(weights, dtype=float)
+        if weights.mean() > 0:
+            w = weights / weights.mean()
+
+    XTW = basis_known.T * w
+    A = XTW @ basis_known + alpha * np.eye(basis_known.shape[1])
+    return np.linalg.solve(A, XTW @ y_known)
+
+
 def predict_missing_results(
-    projection, results: list[float], mask: list[bool], alpha: float = 50.0
+    projection,
+    results: list[float],
+    mask: list[bool],
+    weights: list[float] | None = None,
+    alpha: float = RIDGE_ALPHA,
 ) -> list[float]:
     """Predicts the missing results based on the available data and a boolean mask."""
     proj_array = np.array(projection)
@@ -79,13 +108,9 @@ def predict_missing_results(
     if len(y_known) == 0:
         return np.zeros(len(results)).tolist()
 
-    # Use Ridge Regression (L2 regularization) to prevent coefficient instability (multicollinearity)
-    # when the number of known observations is close to the number of components (21 features).
-    XTX = basis_known.T @ basis_known
-    XTy = basis_known.T @ y_known
-    A = XTX + alpha * np.eye(XTX.shape[0])
-    coeffs = np.linalg.solve(A, XTy)
-    
+    known_weights = None if weights is None else np.asarray(weights)[~mask_array]
+    coeffs = fit_ridge(basis_known, y_known, known_weights, alpha)
+
     y_pred = proj_array @ coeffs
 
     # Only replace missing values and clip to valid percentage range [0.0, 100.0]
@@ -193,11 +218,6 @@ def predict_results(
     if not any(mask) or all(mask):
         return None
 
-    y_ja_pred = predict_missing_results(projection_ja, ja_values, mask)
-    y_bet_pred = predict_missing_results(projection_bet, bet_values, mask)
-
-    timestamp = datetime.datetime.now().timestamp()
-
     cache_key = vorlage.tag.stand_id
     if cache_key not in _predict_cache:
         g_dict = {
@@ -217,6 +237,12 @@ def predict_results(
         _predict_cache[cache_key] = (g_dict, z_dict, s_dict)
 
     gemeinden, zaehlkreise, stimm_dict = _predict_cache[cache_key]
+
+    weights = [stimm_dict.get(gid, 0) for gid in geo_ids]
+    y_ja_pred = predict_missing_results(projection_ja, ja_values, mask, weights)
+    y_bet_pred = predict_missing_results(projection_bet, bet_values, mask, weights)
+
+    timestamp = datetime.datetime.now().timestamp()
 
     used_geo_ids = set(scope_geo_ids(vorlage))
 
@@ -351,21 +377,15 @@ def get_confidence_percentiles(tag, mask, geo_ids, stimm_weights, weight_mask):
     
     known_mask = ~np.array(mask, dtype=bool)
     
-    alpha = 50.0
-    basis_known_ja = projection_ja[known_mask]
-    basis_known_bet = projection_bet[known_mask]
-    
+    # Same fit as the projection itself, replayed on past votes with today's
+    # counted Gemeinden, so the band measures the error of that fit.
     y_known_ja = X_ja_all[known_mask, :]
     y_known_bet = X_bet_all[known_mask, :]
-    
-    XTX_ja = basis_known_ja.T @ basis_known_ja
-    A_ja = XTX_ja + alpha * np.eye(XTX_ja.shape[0])
-    coeffs_ja = np.linalg.solve(A_ja, basis_known_ja.T @ y_known_ja)
-    
-    XTX_bet = basis_known_bet.T @ basis_known_bet
-    A_bet = XTX_bet + alpha * np.eye(XTX_bet.shape[0])
-    coeffs_bet = np.linalg.solve(A_bet, basis_known_bet.T @ y_known_bet)
-    
+    known_weights = stimm_weights[known_mask]
+
+    coeffs_ja = fit_ridge(projection_ja[known_mask], y_known_ja, known_weights)
+    coeffs_bet = fit_ridge(projection_bet[known_mask], y_known_bet, known_weights)
+
     y_pred_ja = np.clip(projection_ja @ coeffs_ja, 0.0, 100.0)
     y_pred_bet = np.clip(projection_bet @ coeffs_bet, 0.0, 100.0)
     

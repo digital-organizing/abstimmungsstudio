@@ -32,17 +32,6 @@
                 <div class="card-content">
                     <span class="card-title" style="font-weight: 600; margin-bottom: 1.5rem;">Erfassungsformular</span>
 
-                    <!-- Vorlage Selection -->
-                    <div style="margin-bottom: 1.5rem;">
-                        <label for="vorlage-select" style="font-size: 0.9rem; font-weight: 500;">Abstimmungsvorlage</label>
-                        <select id="vorlage-select" class="browser-default" x-model="selectedVorlageId" @change="onVorlageChange()" style="margin-top: 0.5rem; height: 3rem; border-radius: 4px; border: 1px solid #e0e0e0;">
-                            <option value="" disabled selected>Bitte Vorlage wählen...</option>
-                            {% for v in vorlagen %}
-                                <option value="{{ v.vorlagen_id }}">{{ v.name }} ({{ v.region }})</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-
                     <!-- Location Autocomplete Dropdown -->
                     <div style="position: relative; margin-bottom: 1.5rem;">
                         <label for="location-search-input" style="font-size: 0.9rem; font-weight: 500;">Gemeinde oder Zählkreis</label>
@@ -109,36 +98,50 @@
                         </div>
                     </div>
 
-                    <!-- Vote Count Inputs -->
-                    <div class="row" style="margin-bottom: 0;">
-                        <div class="input-field col s12 m4">
-                            <input id="ja-stimmen" type="number" min="0" x-model="jaStimmen" style="border: 1px solid #e0e0e0; border-radius: 4px; padding: 0 10px; box-sizing: border-box; height: 3rem;">
-                            <label for="ja-stimmen" :class="{'active': jaStimmen !== ''}" style="margin-left: 10px;">Ja-Stimmen</label>
+                    <!-- Stimmberechtigte, one figure for all Vorlagen of the Gemeinde -->
+                    <div x-show="selectedLocation" x-cloak>
+                        <div class="row" style="margin-bottom: 0;">
+                            <div class="input-field col s12 m4">
+                                <input id="eligible-voters" type="number" min="0" x-model="eligibleVoters" style="border: 1px solid #e0e0e0; border-radius: 4px; padding: 0 10px; box-sizing: border-box; height: 3rem;">
+                                <label for="eligible-voters" :class="{'active': eligibleVoters !== ''}" style="margin-left: 10px;">Stimmberechtigte</label>
+                            </div>
                         </div>
-                        <div class="input-field col s12 m4">
-                            <input id="nein-stimmen" type="number" min="0" x-model="neinStimmen" style="border: 1px solid #e0e0e0; border-radius: 4px; padding: 0 10px; box-sizing: border-box; height: 3rem;">
-                            <label for="nein-stimmen" :class="{'active': neinStimmen !== ''}" style="margin-left: 10px;">Nein-Stimmen</label>
-                        </div>
-                        <div class="input-field col s12 m4">
-                            <input id="eligible-voters" type="number" min="0" x-model="eligibleVoters" style="border: 1px solid #e0e0e0; border-radius: 4px; padding: 0 10px; box-sizing: border-box; height: 3rem;">
-                            <label for="eligible-voters" :class="{'active': eligibleVoters !== ''}" style="margin-left: 10px;">Stimmberechtigte</label>
-                        </div>
-                    </div>
 
-                    <!-- Calculated Percentages Preview -->
-                    <div x-show="jaStimmen !== '' && neinStimmen !== '' && eligibleVoters !== ''" class="grey-text" x-cloak style="margin-top: 1rem; margin-bottom: 1.5rem; font-size: 0.95rem;">
-                        <span style="font-weight: 500; margin-right: 0.5rem;">Berechnete Werte:</span>
-                        <div style="display: inline-flex; gap: 0.5rem;">
-                            <span class="badge blue white-text" style="float: none; position: static; font-weight: 600; border-radius: 4px;" x-text="'Ja: ' + ((parseInt(jaStimmen) / (parseInt(jaStimmen) + parseInt(neinStimmen)) * 100) || 0).toFixed(2) + '%'"></span>
-                            <span class="badge green white-text" style="float: none; position: static; font-weight: 600; border-radius: 4px;" x-text="'Beteiligung: ' + (((parseInt(jaStimmen) + parseInt(neinStimmen)) / parseInt(eligibleVoters) * 100) || 0).toFixed(2) + '%'"></span>
-                        </div>
+                        <p x-show="loadingVorlagen" class="grey-text">Vorlagen werden geladen...</p>
+
+                        <!-- One row per Vorlage -->
+                        <table x-show="!loadingVorlagen && rows.length" class="striped" style="margin-bottom: 1rem;">
+                            <thead>
+                                <tr>
+                                    <th>Vorlage</th>
+                                    <th style="width: 9rem;">Ja-Stimmen</th>
+                                    <th style="width: 9rem;">Nein-Stimmen</th>
+                                    <th style="width: 11rem;">Berechnet</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="row in rows" :key="row.vorlage_id">
+                                    <tr>
+                                        <td>
+                                            <span class="badge grey lighten-2" style="float: none; position: static; margin: 0 0.4rem 0 0; color: #424242;" x-text="row.region"></span>
+                                            <span x-text="row.name"></span>
+                                            <div x-show="row.exists" class="blue-text text-darken-2" style="font-size: 0.85rem;">bereits erfasst, wird überschrieben</div>
+                                        </td>
+                                        <td><input type="number" min="0" x-model="row.ja" :aria-label="'Ja-Stimmen ' + row.name" style="border: 1px solid #e0e0e0; border-radius: 4px; padding: 0 8px; box-sizing: border-box; height: 2.5rem; margin: 0;"></td>
+                                        <td><input type="number" min="0" x-model="row.nein" :aria-label="'Nein-Stimmen ' + row.name" style="border: 1px solid #e0e0e0; border-radius: 4px; padding: 0 8px; box-sizing: border-box; height: 2.5rem; margin: 0;"></td>
+                                        <td class="grey-text text-darken-1" style="font-size: 0.9rem;" x-text="preview(row)"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="!loadingVorlagen && !rows.length" class="grey-text">Für diese Gemeinde gibt es heute keine Vorlagen.</p>
                     </div>
 
                     <!-- Actions -->
                     <div class="card-action" style="padding: 1.5rem 0 0 0; border-top: 1px solid rgba(0,0,0,0.1); display: flex; justify-content: flex-end;">
-                        <button class="btn waves-effect waves-light" style="border-radius: 6px; display: flex; align-items: center; gap: 0.5rem; height: 3rem; text-transform: none; font-weight: 600;" @click="submitResult()" :disabled="loading">
+                        <button class="btn waves-effect waves-light" style="border-radius: 6px; display: flex; align-items: center; gap: 0.5rem; height: 3rem; text-transform: none; font-weight: 600;" @click="submitResults()" :disabled="loading || !selectedLocation || !filledRows.length">
                             <i class="material-symbols-outlined" x-show="!loading">save</i>
-                            <span x-show="!loading">Resultat speichern</span>
+                            <span x-show="!loading" x-text="filledRows.length === 1 ? '1 Resultat speichern' : filledRows.length + ' Resultate speichern'"></span>
                             <span x-show="loading">Wird gespeichert...</span>
                         </button>
                     </div>
@@ -155,14 +158,17 @@
                         <i class="material-symbols-outlined">info</i>Anleitung
                     </span>
                     <p style="margin-top: 1rem; line-height: 1.6;">
-                        Auf dieser Seite können Sie Abstimmungsresultate einzelner Gemeinden manuell eintragen. Das ist nützlich, wenn die offizielle API noch keine Zahlen liefert.
+                        Auf dieser Seite können Sie die Resultate einer Gemeinde für alle Vorlagen des Tages manuell eintragen. Das ist nützlich, wenn die offizielle API noch keine Zahlen liefert.
                     </p>
                     <ul style="margin-top: 1.5rem; padding-left: 1.2rem; list-style-type: disc;">
                         <li style="margin-bottom: 0.8rem;">
                             <strong>Aktuellster Tag</strong>: Die Erfassung ist auf den aktuellsten Abstimmungstag eingeschränkt ({{ tag.date|date:"d.m.Y" }}).
                         </li>
                         <li style="margin-bottom: 0.8rem;">
-                            <strong>Echtes Feedback</strong>: Wenn Sie eine Gemeinde auswählen, wird geprüft, ob bereits Daten vorhanden sind. Ist dies der Fall, können Sie diese überschreiben.
+                            <strong>Eine Gemeinde, alle Vorlagen</strong>: Wählen Sie die Gemeinde, dann erscheinen alle eidgenössischen Vorlagen und die ihres Kantons. Leere Zeilen werden nicht gespeichert.
+                        </li>
+                        <li style="margin-bottom: 0.8rem;">
+                            <strong>Bestehende Resultate</strong>: Bereits erfasste Resultate werden vorausgefüllt und beim Speichern überschrieben.
                         </li>
                         <li style="margin-bottom: 0.8rem;">
                             <strong>Hintergrund-Berechnung</strong>: Sobald genügend Gemeinden final ausgezählt sind (mindestens 3), startet das System im Hintergrund automatisch die Hochrechnung (Prediction).
@@ -179,15 +185,14 @@
 document.addEventListener('alpine:init', () => {
     Alpine.data('manualEntryForm', (locationsJson) => ({
         locations: locationsJson,
-        selectedVorlageId: '',
         locationSearch: '',
         selectedLocation: null,
         showLocationDropdown: false,
         highlightedIndex: -1,
 
-        jaStimmen: '',
-        neinStimmen: '',
         eligibleVoters: '',
+        rows: [],
+        loadingVorlagen: false,
 
         loading: false,
         message: '',
@@ -197,11 +202,24 @@ document.addEventListener('alpine:init', () => {
         get filteredLocations() {
             if (!this.locationSearch) return [];
             const query = this.locationSearch.toLowerCase().trim();
-            return this.locations.filter(loc => 
-                loc.name.toLowerCase().includes(query) || 
-                loc.kanton.toLowerCase().includes(query) || 
+            return this.locations.filter(loc =>
+                loc.name.toLowerCase().includes(query) ||
+                loc.kanton.toLowerCase().includes(query) ||
                 String(loc.geo_id).includes(query)
             ).slice(0, 15);
+        },
+
+        // A row counts once both numbers are in; empty rows are skipped.
+        get filledRows() {
+            return this.rows.filter(r => r.ja !== '' && r.nein !== '');
+        },
+
+        preview(row) {
+            if (row.ja === '' || row.nein === '') return '';
+            const ja = parseInt(row.ja), nein = parseInt(row.nein), stimm = parseInt(this.eligibleVoters);
+            const yes = ja + nein > 0 ? (ja / (ja + nein) * 100).toFixed(1) + '% Ja' : '';
+            const bet = stimm > 0 ? ', Bet. ' + ((ja + nein) / stimm * 100).toFixed(1) + '%' : '';
+            return yes + bet;
         },
 
         async selectLocation(loc) {
@@ -213,105 +231,97 @@ document.addEventListener('alpine:init', () => {
             this.error = '';
             this.info = '';
 
-            await this.fetchExistingResult();
+            await this.fetchVorlagen();
         },
 
         onSearchInput() {
             this.selectedLocation = null;
             this.showLocationDropdown = true;
             this.highlightedIndex = -1;
-            this.jaStimmen = '';
-            this.neinStimmen = '';
+            this.rows = [];
             this.eligibleVoters = '';
             this.info = '';
         },
 
-        async onVorlageChange() {
-            this.message = '';
-            this.error = '';
-            this.info = '';
-            await this.fetchExistingResult();
-        },
-
-        async fetchExistingResult() {
-            if (!this.selectedVorlageId || !this.selectedLocation) return;
-            
+        async fetchVorlagen() {
+            if (!this.selectedLocation) return;
+            this.loadingVorlagen = true;
+            this.rows = [];
             try {
-                const res = await fetch(`/api/abst/vorlagen/${this.selectedVorlageId}/gemeinden/${this.selectedLocation.geo_id}/result`);
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.exists) {
-                        this.jaStimmen = data.ja_stimmen;
-                        this.neinStimmen = data.nein_stimmen;
-                        this.eligibleVoters = data.anzahl_stimmberechtigte;
-                        this.info = 'Ein Resultat existiert bereits für diese Gemeinde und wird beim Speichern überschrieben.';
-                    } else if (data.anzahl_stimmberechtigte) {
-                        this.jaStimmen = '';
-                        this.neinStimmen = '';
-                        this.eligibleVoters = data.anzahl_stimmberechtigte;
-                        this.info = 'Stimmberechtigte wurden aus historischen Daten vorausgefüllt.';
-                    } else {
-                        this.jaStimmen = '';
-                        this.neinStimmen = '';
-                        this.eligibleVoters = '';
-                    }
-                    this.$nextTick(() => {
-                        M.updateTextFields();
-                    });
+                const res = await fetch(`/api/abst/manual-results/${this.selectedLocation.geo_id}`);
+                if (!res.ok) {
+                    const errBody = await res.json().catch(() => ({}));
+                    throw new Error(errBody.detail || 'Vorlagen konnten nicht geladen werden.');
                 }
+                const data = await res.json();
+                this.eligibleVoters = data.anzahl_stimmberechtigte ?? '';
+                this.rows = data.vorlagen.map(v => ({
+                    ...v,
+                    ja: v.ja_stimmen ?? '',
+                    nein: v.nein_stimmen ?? '',
+                }));
+                const existing = this.rows.filter(r => r.exists).length;
+                if (existing) {
+                    this.info = `${existing} Resultat(e) sind bereits erfasst und werden beim Speichern überschrieben.`;
+                } else if (data.anzahl_stimmberechtigte) {
+                    this.info = 'Stimmberechtigte wurden aus historischen Daten vorausgefüllt.';
+                }
+                this.$nextTick(() => M.updateTextFields());
             } catch (err) {
-                console.error("Fehler beim Abrufen bestehender Daten:", err);
+                this.error = err.message;
+            } finally {
+                this.loadingVorlagen = false;
             }
         },
 
-        async submitResult() {
+        async submitResults() {
             this.message = '';
             this.error = '';
 
-            if (!this.selectedVorlageId) {
-                this.error = 'Bitte wählen Sie eine Vorlage aus.';
-                return;
-            }
             if (!this.selectedLocation) {
                 this.error = 'Bitte wählen Sie eine Gemeinde aus.';
                 return;
             }
-            if (this.jaStimmen === '' || this.jaStimmen < 0) {
-                this.error = 'Bitte geben Sie eine gültige Anzahl Ja-Stimmen ein.';
-                return;
-            }
-            if (this.neinStimmen === '' || this.neinStimmen < 0) {
-                this.error = 'Bitte geben Sie eine gültige Anzahl Nein-Stimmen ein.';
-                return;
-            }
-            if (this.eligibleVoters === '' || this.eligibleVoters < 0) {
+            const stimm = parseInt(this.eligibleVoters);
+            if (this.eligibleVoters === '' || !(stimm >= 0)) {
                 this.error = 'Bitte geben Sie eine gültige Anzahl Stimmberechtigte ein.';
                 return;
             }
-
-            const ja = parseInt(this.jaStimmen);
-            const nein = parseInt(this.neinStimmen);
-            const stimm = parseInt(this.eligibleVoters);
-
-            if (ja + nein > stimm) {
-                this.error = 'Die Summe aus Ja- und Nein-Stimmen darf nicht grösser als die Anzahl Stimmberechtigter sein.';
+            const half = this.rows.find(r => (r.ja === '') !== (r.nein === ''));
+            if (half) {
+                this.error = `«${half.name}»: bitte Ja- und Nein-Stimmen angeben oder beide leer lassen.`;
                 return;
+            }
+            for (const r of this.filledRows) {
+                const ja = parseInt(r.ja), nein = parseInt(r.nein);
+                if (!(ja >= 0) || !(nein >= 0)) {
+                    this.error = `«${r.name}»: Stimmen dürfen nicht negativ sein.`;
+                    return;
+                }
+                if (ja + nein > stimm) {
+                    this.error = `«${r.name}»: Ja und Nein zusammen übersteigen die Stimmberechtigten.`;
+                    return;
+                }
             }
 
             this.loading = true;
             try {
-                const res = await fetch('/api/abst/manual-result', {
+                const res = await fetch('/api/abst/manual-results', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                         'X-CSRFToken': this.getCsrfToken(),
                     },
                     body: JSON.stringify({
-                        vorlage_id: parseInt(this.selectedVorlageId),
                         geo_id: this.selectedLocation.geo_id,
-                        ja_stimmen: ja,
-                        nein_stimmen: nein,
-                        anzahl_stimmberechtigte: stimm
+                        anzahl_stimmberechtigte: stimm,
+                        // The form shows which rows are already stored before saving.
+                        overwrite: true,
+                        results: this.filledRows.map(r => ({
+                            vorlage_id: r.vorlage_id,
+                            ja_stimmen: parseInt(r.ja),
+                            nein_stimmen: parseInt(r.nein),
+                        })),
                     })
                 });
 
@@ -320,17 +330,14 @@ document.addEventListener('alpine:init', () => {
                     throw new Error(errBody.detail || 'Fehler beim Speichern.');
                 }
 
-                this.message = 'Resultat erfolgreich erfasst und Prognose im Hintergrund gestartet!';
-                // Clear location & numbers
+                const data = await res.json();
+                this.message = `${this.selectedLocation.name}: ${data.saved.length} Resultat(e) erfasst, Hochrechnung im Hintergrund gestartet.`;
                 this.locationSearch = '';
                 this.selectedLocation = null;
-                this.jaStimmen = '';
-                this.neinStimmen = '';
+                this.rows = [];
                 this.eligibleVoters = '';
                 this.info = '';
-                this.$nextTick(() => {
-                    M.updateTextFields();
-                });
+                this.$nextTick(() => M.updateTextFields());
             } catch (err) {
                 this.error = err.message || 'Fehler beim Speichern.';
             } finally {

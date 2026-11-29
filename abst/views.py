@@ -159,9 +159,7 @@ def manual_entry_view(request):
     if not latest_tag:
         return render(request, "abst/manual_entry.html", {"error": "Keine Abstimmungstage vorhanden."})
 
-    vorlagen = Vorlage.objects.filter(
-        tag=latest_tag, region="CH").order_by("name")
-
+    # The Vorlagen depend on the Gemeinde's canton, the form loads them per Gemeinde.
     # Fetch Gemeinden and Zaehlkreise for the latest tag's geostand
     gemeinden = list(Gemeinde.objects.filter(stand=latest_tag.stand).values(
         "name", "kanton", "geo_id").order_by("name"))
@@ -186,7 +184,6 @@ def manual_entry_view(request):
 
     context = {
         "tag": latest_tag,
-        "vorlagen": vorlagen,
         "locations_json": json.dumps(locations),
     }
     return render(request, "abst/manual_entry.html", context)
