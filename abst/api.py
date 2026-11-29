@@ -1,13 +1,14 @@
 import polars as pl
 from typing import Literal
 
+from django.conf import settings
 from django.db.models import Q
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from ninja import Router, Schema
 from ninja.errors import HttpError
 from ninja.pagination import paginate
-from ninja.security import django_auth
+from ninja.security import APIKeyHeader, django_auth
 
 from abst.geo import get_geo_id_list
 from abst.models import Abstimmungstag, Gemeinde, Kanton, Partei, Vorlage, Zaehlkreis
@@ -405,6 +406,29 @@ class ManualResultsInputSchema(Schema):
     geo_id: int
     anzahl_stimmberechtigte: int
     results: list[ManualVorlageResultSchema]
+    # The official import only writes numbers it has not seen, so a stored
+    # final result that differs would never be corrected again.
+    overwrite: bool = False
+
+
+class IngestToken(APIKeyHeader):
+    """Lets an agent that fetches results elsewhere enter them like the form.
+
+    Separate from the export tokens on purpose: those only read, these write
+    results that feed the projection and the public pages.
+    """
+
+    param_name = "X-Abst-Token"
+
+    def authenticate(self, request, key):
+        tokens = getattr(settings, "INGEST_TOKENS", [])
+        if key and key in tokens:
+            return key
+        return None
+
+
+# The form uses the session, an agent the token.
+MANUAL_RESULTS_AUTH = [django_auth, IngestToken()]
 
 
 def _manual_entry_tag() -> Abstimmungstag:
@@ -440,7 +464,7 @@ def _manual_vorlagen(tag: Abstimmungstag, kanton_id: int):
     return vorlagen.order_by("kantonal", "vorlagen_id")
 
 
-@router.get("manual-results/{geo_id}", auth=django_auth)
+@router.get("manual-results/{geo_id}", auth=MANUAL_RESULTS_AUTH)
 def get_manual_results(request, geo_id: int):
     """Everything the form needs for one Gemeinde: its Vorlagen and what is stored."""
     tag = _manual_entry_tag()
@@ -488,7 +512,7 @@ def get_manual_results(request, geo_id: int):
     return {"anzahl_stimmberechtigte": stimmberechtigte, "vorlagen": rows}
 
 
-@router.post("manual-results", auth=django_auth)
+@router.post("manual-results", auth=MANUAL_RESULTS_AUTH)
 @csrf_exempt
 def post_manual_results(request, data: ManualResultsInputSchema):
     """Store one Gemeinde's results for several Vorlagen at once.
@@ -525,6 +549,25 @@ def post_manual_results(request, data: ManualResultsInputSchema):
             raise HttpError(
                 400,
                 f"Vorlage {entry.vorlage_id}: Ja und Nein zusammen übersteigen die Stimmberechtigten.",
+            )
+
+    if not data.overwrite:
+        conflicts = []
+        for entry in data.results:
+            stored = get_abst_results(entry.vorlage_id)
+            if stored is None:
+                continue
+            row = stored.filter((pl.col("geo_id") == data.geo_id) & (pl.col("status") == "final"))
+            if row.is_empty():
+                continue
+            existing = row.to_dicts()[0]
+            if (existing["ja_stimmen"], existing["nein_stimmen"]) != (entry.ja_stimmen, entry.nein_stimmen):
+                conflicts.append(entry.vorlage_id)
+        if conflicts:
+            raise HttpError(
+                409,
+                f"Für Vorlage {', '.join(map(str, conflicts))} ist ein anderes Resultat erfasst. "
+                "Mit overwrite=true überschreiben.",
             )
 
     timestamp = datetime.datetime.now().timestamp()

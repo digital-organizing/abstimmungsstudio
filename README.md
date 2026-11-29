@@ -384,3 +384,33 @@ the settings that are not secret) and
 `secrets/daily/abstimmungsstudio.prod.yaml` (`SECRET_KEY`, the InfluxDB token,
 the object storage keys, the API tokens, the database password). A new
 service or a changed command is a change there.
+
+## Resultate erfassen (Formular und Agenten)
+
+Gemeinden melden ihre Resultate für alle Vorlagen des Tages zusammen, deshalb
+wird pro Gemeinde erfasst, nicht pro Vorlage. Das Formular unter
+`/manual-entry/` braucht ein Login; ein Agent, der Resultate anderswo abholt,
+meldet sich mit einem Token im Kopf `X-Abst-Token` an:
+
+```
+ABST_INGEST_TOKENS=agent-token
+```
+
+Das sind **Schreibrechte** auf Zahlen, die in die Hochrechnung und auf die
+öffentlichen Seiten gehen, darum getrennt von `ABST_EXPORT_TOKENS`.
+
+| Endpunkt | Inhalt |
+| --- | --- |
+| `GET /api/abst/manual-results/{geo_id}` | Vorlagen des aktuellsten Tages für diese Gemeinde (eidgenössische und die ihres Kantons), bereits erfasste Resultate, Stimmberechtigte |
+| `POST /api/abst/manual-results` | `{"geo_id", "anzahl_stimmberechtigte", "results": [{"vorlage_id", "ja_stimmen", "nein_stimmen"}], "overwrite": false}` |
+
+Geprüft wird alles, bevor etwas geschrieben wird: Eine Zeile mit einer Vorlage
+aus einem anderen Kanton, doppelten Vorlagen oder mehr Stimmen als
+Stimmberechtigte weist die ganze Meldung zurück (400). Die BFS-Nummern stehen
+in `GET /api/abst/{vorlage_id}/gemeinden/stand`.
+
+Ist für eine Vorlage schon ein anderes definitives Resultat gespeichert, kommt
+409 zurück, ausser mit `"overwrite": true`. Der Grund: Der Import aus dem
+BFS-Feed schreibt nur Zahlen, die er noch nicht kennt. Ein manuell erfasstes
+Resultat vor dem offiziellen wird von diesem korrigiert, sobald die Zahlen
+abweichen; eines, das ein offizielles überschreibt, bliebe dagegen stehen.

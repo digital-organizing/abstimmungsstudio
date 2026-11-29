@@ -49,6 +49,9 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 # slides.d-o.li kann kein Session-Cookie mitschicken; es holt die Daten beim
 # Bauen mit einem dieser Tokens ab. Leer = Export abgeschaltet.
 EXPORT_TOKENS = env.list("ABST_EXPORT_TOKENS", default=[])
+# Tokens für Agenten, die Resultate über /api/abst/manual-results erfassen
+# (siehe README). Schreibzugriff, getrennt vom Export. Leer = nur mit Login.
+INGEST_TOKENS = env.list("ABST_INGEST_TOKENS", default=[])
 
 # Application definition
 

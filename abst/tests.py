@@ -1092,16 +1092,21 @@ class ManualResultsTests(TestCase):
             )
         self.client.force_login(User.objects.create_user("redaktion"))
 
-    def _post(self, results):
+    def _post(self, results, stored=None, overwrite=False, **headers):
         with (
+            patch("abst.api.get_abst_results", return_value=stored),
             patch("abst.store.store_results") as store_results,
             patch("abst.store.update_vorlage"),
             patch("abst.tasks.predict_results_task") as task,
         ):
             response = self.client.post(
                 "/api/abst/manual-results",
-                data={"geo_id": 2703, "anzahl_stimmberechtigte": 1000, "results": results},
+                data={
+                    "geo_id": 2703, "anzahl_stimmberechtigte": 1000,
+                    "results": results, "overwrite": overwrite,
+                },
                 content_type="application/json",
+                headers=headers,
             )
         return response, store_results, task
 
@@ -1135,3 +1140,34 @@ class ManualResultsTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("7003", response.json()["detail"])
         store_results.assert_not_called()
+
+    @override_settings(INGEST_TOKENS=["ingest"], EXPORT_TOKENS=["export"])
+    def test_an_agent_writes_with_an_ingest_token_only(self):
+        self.client.logout()
+        result = [{"vorlage_id": 7001, "ja_stimmen": 300, "nein_stimmen": 200}]
+
+        refused, store_results, _task = self._post(result, **{"X-Abst-Token": "export"})
+        self.assertEqual(refused.status_code, 401)
+        store_results.assert_not_called()
+
+        accepted, store_results, _task = self._post(result, **{"X-Abst-Token": "ingest"})
+        self.assertEqual(accepted.status_code, 200)
+        store_results.assert_called_once()
+
+    def test_a_different_stored_result_needs_overwrite(self):
+        import polars as pl
+
+        # The official import skips numbers it has stored, so this would stay.
+        stored = pl.DataFrame({
+            "geo_id": [2703], "status": ["final"], "ja_stimmen": [310], "nein_stimmen": [190],
+        })
+        result = [{"vorlage_id": 7001, "ja_stimmen": 300, "nein_stimmen": 200}]
+
+        refused, store_results, _task = self._post(result, stored=stored)
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn("7001", refused.json()["detail"])
+        store_results.assert_not_called()
+
+        accepted, store_results, _task = self._post(result, stored=stored, overwrite=True)
+        self.assertEqual(accepted.status_code, 200)
+        store_results.assert_called_once()

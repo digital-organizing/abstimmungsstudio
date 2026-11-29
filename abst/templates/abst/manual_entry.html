@@ -315,6 +315,8 @@ document.addEventListener('alpine:init', () => {
                     body: JSON.stringify({
                         geo_id: this.selectedLocation.geo_id,
                         anzahl_stimmberechtigte: stimm,
+                        // The form shows which rows are already stored before saving.
+                        overwrite: true,
                         results: this.filledRows.map(r => ({
                             vorlage_id: r.vorlage_id,
                             ja_stimmen: parseInt(r.ja),
