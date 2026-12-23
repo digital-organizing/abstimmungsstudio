@@ -38,7 +38,7 @@ urlpatterns = [
         views.vorlage_compare_view,
         name="vorlage_compare",
     ),
-    path("proxy-geodata/", views.proxy_geodata_view, name="proxy_geodata"),
+    path("geodata/<int:stand_id>/", views.geodata_view, name="geodata"),
     path("<str:date>/", views.abstimmungstag_view, name="abstimmungstag"),
     path("", views.abstimmungstag_view, name="index"),
 ]

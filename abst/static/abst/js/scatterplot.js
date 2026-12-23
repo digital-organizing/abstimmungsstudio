@@ -1,6 +1,7 @@
 document.addEventListener('alpine:init', () => {
-    Alpine.data('scatterplotView', (vorlageId) => ({
+    Alpine.data('scatterplotView', (vorlageId, geoLink) => ({
         vorlageId: vorlageId,
+        geoLink: geoLink,
         loading: false,
         error: '',
         points: [],
@@ -858,13 +859,9 @@ document.addEventListener('alpine:init', () => {
             if (this.geoData) return;
             this.geoDataLoading = true;
             try {
-                const linkRes = await fetch(`/api/abst/${this.vorlageId}/geodata`);
-                if (!linkRes.ok) throw new Error('Geodaten-Link konnte nicht abgerufen werden.');
-                const geoLink = await linkRes.json();
-                if (!geoLink) throw new Error('Keine Geodaten für diese Vorlage vorhanden.');
+                if (!this.geoLink) throw new Error('Keine Geodaten für diese Vorlage vorhanden.');
 
-                const proxiedLink = `/proxy-geodata/?url=${encodeURIComponent(geoLink)}`;
-                const geoRes = await fetch(proxiedLink);
+                const geoRes = await fetch(this.geoLink);
                 if (!geoRes.ok) throw new Error('Geodaten konnten nicht geladen werden.');
                 this.geoData = await geoRes.json();
             } catch (err) {

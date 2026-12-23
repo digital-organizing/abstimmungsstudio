@@ -46,7 +46,7 @@
         }
     </style>
 
-    <div x-data="scatterplotView('{{ vorlage.vorlagen_id }}')" x-init="init()">
+    <div x-data="scatterplotView('{{ vorlage.vorlagen_id }}', '{{ geo_link }}')" x-init="init()">
         <div class="row scatter-layout">
             <div class="col s12 scatter-layout-left">
                 <div id="scatterplot-container" style="width: 100%; height: 74vh; background: #f5f7fa; position: relative; border-radius: 12px; overflow: hidden;">
