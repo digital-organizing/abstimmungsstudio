@@ -11,6 +11,9 @@ services:
 
     command: sleep infinity
 
+    environment:
+      DEBUG: "True"
+
 
   db:
     image: postgres:latest

@@ -20,6 +20,7 @@ from typing import Literal
 
 import polars as pl
 from django.conf import settings
+from django.utils.crypto import constant_time_compare
 from ninja import Router
 from ninja.errors import HttpError
 from ninja.security import APIKeyHeader
@@ -56,7 +57,7 @@ class ExportToken(APIKeyHeader):
 
     def authenticate(self, request, key):
         tokens = getattr(settings, "EXPORT_TOKENS", [])
-        if key and key in tokens:
+        if key and any(constant_time_compare(key, token) for token in tokens):
             return key
         return None
 

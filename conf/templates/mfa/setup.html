@@ -1,0 +1,51 @@
+{% extends "admin/base_site.html" %}
+{% load unfold %}
+{% comment %}
+Turn the own two-factor login on or off (conf/mfa.py, setup_view).
+Context: active, required (MFA_REQUIRED), form (not when active and required),
+and for the setup qr_svg, secret.
+{% endcomment %}
+
+{% block content %}
+<div class="max-w-2xl">
+    {% component "unfold/components/card.html" with title=title %}
+        {% if active %}
+            <p class="mb-4">Der Zwei-Faktor-Login ist eingeschaltet. Beim Anmelden wird nach dem Passwort auch der Code aus deiner Authenticator-App verlangt.</p>
+            <p class="mb-6 text-font-subtle-light dark:text-font-subtle-dark">Handy verloren? Melde dich bei digital/organizing: Superuser können den Authenticator entfernen.</p>
+            {% if required %}
+            <p>Er ist für alle Konten vorgeschrieben und lässt sich nicht ausschalten.</p>
+            {% else %}
+            <form method="post" id="mfa-disable">
+                {% csrf_token %}
+                <p class="mb-4">Zum Ausschalten den aktuellen Code eingeben.</p>
+                {% include "unfold/helpers/field.html" with field=form.code %}
+                <div class="mt-4">
+                    {% component "unfold/components/button.html" with submit=1 variant="danger" %}Ausschalten{% endcomponent %}
+                </div>
+            </form>
+            {% endif %}
+        {% else %}
+            <p class="mb-4">
+                Mit dem Zwei-Faktor-Login brauchst du zum Anmelden dein Passwort und einen Code aus einer Authenticator-App auf dem Handy, zum Beispiel Google Authenticator, Microsoft Authenticator, 1Password oder Aegis.
+                {% if required %}Er ist für alle Konten vorgeschrieben: Weiter geht es, sobald er eingerichtet ist.{% else %}Er ist freiwillig.{% endif %}
+            </p>
+            <ol class="mb-6 ml-5 space-y-2" style="list-style: decimal">
+                <li>In der App einen neuen Eintrag hinzufügen und diesen QR-Code scannen.</li>
+                <li>Den sechsstelligen Code aus der App unten eingeben und bestätigen.</li>
+            </ol>
+            <div class="bg-white inline-block mb-4 p-3 rounded-default" style="width: 216px">{{ qr_svg|safe }}</div>
+            <p class="mb-6 text-font-subtle-light dark:text-font-subtle-dark">
+                Ohne Kamera diesen Schlüssel von Hand eintippen:
+                <code class="block font-mono mt-1 select-all text-font-important-light dark:text-font-important-dark">{{ secret }}</code>
+            </p>
+            <form method="post" id="mfa-setup">
+                {% csrf_token %}
+                {% include "unfold/helpers/field.html" with field=form.code %}
+                <div class="mt-4">
+                    {% component "unfold/components/button.html" with submit=1 variant="primary" %}Bestätigen und einschalten{% endcomponent %}
+                </div>
+            </form>
+        {% endif %}
+    {% endcomponent %}
+</div>
+{% endblock %}

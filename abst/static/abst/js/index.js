@@ -87,7 +87,10 @@ document.addEventListener('alpine:init', () => {
                         headerFilterPlaceholder: "Suchen...",
                         formatter: function (cell) {
                             let row = cell.getRow().getData();
-                            return `<a href="/${row.vorlagen_id}/map/">${cell.getValue()}</a>`;
+                            let link = document.createElement("a");
+                            link.href = `/${row.vorlagen_id}/map/`;
+                            link.textContent = cell.getValue();
+                            return link;
                         }
                     },
                     { title: "Region", field: "region", width: 90, hozAlign: "center", headerFilter: "input", headerFilterPlaceholder: "Suchen..." },

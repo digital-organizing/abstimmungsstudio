@@ -46,7 +46,8 @@ ENV PATH="/home/app/web/.venv/bin:$PATH"
 # copy project
 COPY --chown=app:app . $APP_HOME
 
-RUN python manage.py collectstatic
+# The key only satisfies the settings during the build; the real one is set at runtime.
+RUN SECRET_KEY=build-only python manage.py collectstatic
 
 ENTRYPOINT ["/home/app/web/docker/entrypoint.sh"]
 

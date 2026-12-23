@@ -414,3 +414,24 @@ Ist für eine Vorlage schon ein anderes definitives Resultat gespeichert, kommt
 BFS-Feed schreibt nur Zahlen, die er noch nicht kennt. Ein manuell erfasstes
 Resultat vor dem offiziellen wird von diesem korrigiert, sobald die Zahlen
 abweichen; eines, das ein offizielles überschreibt, bliebe dagegen stehen.
+
+## Lokal entwickeln
+
+`DEBUG` ist ausgeschaltet, wenn nichts anderes gesagt wird, und ohne `DEBUG`
+startet die Anwendung nur mit einem eigenen `SECRET_KEY`. Lokal, auch für
+`manage.py test`, gehört deshalb in die `.env`:
+
+```
+DEBUG=True
+```
+
+## Zwei-Faktor-Login
+
+Wer sich im Admin anmeldet, kann unter `/admin/mfa/` (Link im Kontomenü des
+Admins) eine Authenticator-App einrichten. Danach verlangt der Login nach dem
+Passwort auch den Code. Superuser entfernen einen verlorenen Authenticator im
+Admin unter «TOTP devices».
+
+Mit `MFA_REQUIRED=True` ist die App für alle vorgeschrieben: Wer keine hat,
+kommt nur noch auf die Einrichtungsseite. Öffentliche Seiten und Tokens sind
+davon nicht betroffen.

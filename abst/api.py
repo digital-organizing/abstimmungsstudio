@@ -4,11 +4,11 @@ from typing import Literal
 from django.conf import settings
 from django.db.models import Q
 from django.http import HttpResponse
-from django.views.decorators.csrf import csrf_exempt
+from django.utils.crypto import constant_time_compare
 from ninja import Router, Schema
 from ninja.errors import HttpError
 from ninja.pagination import paginate
-from ninja.security import APIKeyHeader, django_auth
+from ninja.security import APIKeyHeader, SessionAuth, django_auth
 
 from abst.geo import get_geo_id_list
 from abst.models import Abstimmungstag, Gemeinde, Kanton, Partei, Vorlage, Zaehlkreis
@@ -422,13 +422,24 @@ class IngestToken(APIKeyHeader):
 
     def authenticate(self, request, key):
         tokens = getattr(settings, "INGEST_TOKENS", [])
-        if key and key in tokens:
+        if key and any(constant_time_compare(key, token) for token in tokens):
             return key
         return None
 
 
-# The form uses the session, an agent the token.
-MANUAL_RESULTS_AUTH = [django_auth, IngestToken()]
+class SessionWrite(SessionAuth):
+    """The session for requests that change something: with a CSRF check.
+
+    Only for somebody who is logged in, so that everybody else gets a 401
+    rather than an error about CSRF.
+    """
+
+    def _get_key(self, request):
+        return super()._get_key(request) if request.user.is_authenticated else None
+
+
+# An agent uses the token, the form the session.
+MANUAL_RESULTS_AUTH = [IngestToken(), SessionWrite()]
 
 
 def _manual_entry_tag() -> Abstimmungstag:
@@ -513,7 +524,6 @@ def get_manual_results(request, geo_id: int):
 
 
 @router.post("manual-results", auth=MANUAL_RESULTS_AUTH)
-@csrf_exempt
 def post_manual_results(request, data: ManualResultsInputSchema):
     """Store one Gemeinde's results for several Vorlagen at once.
 
@@ -614,9 +624,8 @@ def post_manual_results(request, data: ManualResultsInputSchema):
 @router.post(
     "{vorlage_id}/test_prediction",
     response=TestPredictionResponseSchema,
-    auth=django_auth,
+    auth=SessionWrite(),
 )
-@csrf_exempt
 def test_prediction(request, vorlage_id: int, payload: PredictTestSchema):
     predicted = predict_results(
         vorlage_id, known_geo_ids=payload.known_geo_ids)

@@ -18,9 +18,16 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from conf import mfa
+
 from .api import api
 
 urlpatterns = [
+    # The admin login with the second step (conf/mfa.py), in place of the
+    # admin's own, which only asks for the password.
+    path("admin/login/", mfa.login_view),
+    path("admin/login/code/", mfa.verify_view, name="mfa_verify"),
+    path("admin/mfa/", mfa.setup_view, name="mfa_setup"),
     path("admin/", admin.site.urls),
     path("api/", api.urls),
     path("", include("ticker.urls")),

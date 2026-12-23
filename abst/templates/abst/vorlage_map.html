@@ -17,7 +17,7 @@
         <script src="https://unpkg.com/topojson-client@3"></script>
         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-        <div class="wrapper" x-data="mapView('{{ vorlage.vorlagen_id }}', '{{ vorlage.region }}', '{{ geo_link }}')">
+        <div class="wrapper" x-data="mapView('{{ vorlage.vorlagen_id }}', '{{ vorlage.region|escapejs }}', '{{ geo_link }}')">
             <div class="row">
                 <div class="input-field col s12 m4">
                     <select x-model="mode" @change="updateMap" x-ref="modeSelect">
@@ -70,7 +70,7 @@
         </div>
     </article>
 
-    <aside x-data="resultsSidebar('{{ vorlage.vorlagen_id }}', '{{ vorlage.region }}')" class="sidebar col s12 m4 l3">
+    <aside x-data="resultsSidebar('{{ vorlage.vorlagen_id }}', '{{ vorlage.region|escapejs }}')" class="sidebar col s12 m4 l3">
         <div class="card p-3">
             {% if vorlage.region == 'CH' %}
             <div class="card-tabs">

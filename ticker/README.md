@@ -97,6 +97,7 @@ docker compose -p abst-dev \
   -f .devcontainer/docker-compose.yml \
   -f .devcontainer/docker-compose.ports.yml up -d db redis
 
+export DEBUG=True    # ohne läuft nichts ohne eigenen SECRET_KEY
 export DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433/postgres
 export TICKER_API_TOKEN=devtoken123
 
