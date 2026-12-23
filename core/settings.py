@@ -16,6 +16,8 @@ from pathlib import Path
 import kombu
 import sentry_sdk
 from celery.schedules import crontab
+from django.core.exceptions import ImproperlyConfigured
+from django.urls import reverse_lazy
 from environ import Env
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -27,8 +29,15 @@ env.read_env(BASE_DIR / ".env")
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
+# SECURITY WARNING: don't run with debug turned on in production!
+# Off unless asked for: for local development put DEBUG=True in .env.
+DEBUG = env.bool("DEBUG", default=False)
+
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = env.str("SECRET_KEY", default="django-insecure-CHANGE_ME")
+INSECURE_SECRET_KEY = "django-insecure-CHANGE_ME"
+SECRET_KEY = env.str("SECRET_KEY", default=INSECURE_SECRET_KEY)
+if not DEBUG and SECRET_KEY in ("", INSECURE_SECRET_KEY):
+    raise ImproperlyConfigured("Set SECRET_KEY, or DEBUG=True for local development.")
 
 if env.str("SENTRY_DSN", default=""):
     sentry_sdk.init(
@@ -37,9 +46,6 @@ if env.str("SENTRY_DSN", default=""):
         traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.1),
         environment=env.str("ENVIORNMENT", default="develop"),
     )
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env.bool("DEBUG", default=True)
 
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
 
@@ -70,6 +76,8 @@ INSTALLED_APPS = [
     "django_celery_results",
     "django_celery_beat",
     "health_check",
+    "django_otp",
+    "django_otp.plugins.otp_totp",
     "conf",
     "abst",
     "charts",
@@ -83,6 +91,8 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django_otp.middleware.OTPMiddleware",
+    "conf.mfa.RequireMfaMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -116,6 +126,18 @@ DATABASES = {
     )
 }
 
+
+# The admin login is the only one.
+LOGIN_URL = "admin:login"
+
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
+
+# Two-factor login with an authenticator app (conf/mfa.py), optional per user.
+# With MFA_REQUIRED, everybody who logs in has to set it up.
+MFA_REQUIRED = env.bool("MFA_REQUIRED", default=False)
+OTP_TOTP_ISSUER = "Abstimmungsstudio"
+# The admin shows neither the authenticators' keys nor their QR codes.
+OTP_ADMIN_HIDE_SENSITIVE_DATA = True
 
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
@@ -227,6 +249,16 @@ HEALTH_CHECK = {
 
 
 UNFOLD = {
+    "ACCOUNT": {
+        # Replaces unfold's own link to the password change, so it is here too.
+        "navigation": [
+            {
+                "title": "Passwort ändern",
+                "link": reverse_lazy("admin:password_change"),
+            },
+            {"title": "Zwei-Faktor-Login", "link": reverse_lazy("mfa_setup")},
+        ],
+    },
     "SITE_TITLE": "Administration",
     "SITE_HEADER": "Abstimmungsstudio",
     "SITE_SUBHEADER": "digital/organizing",
@@ -309,6 +341,20 @@ CELERY_BEAT_SCHEDULE = {
     "refresh-ticker-states": {
         "task": "ticker.tasks.refresh_active_ticker_states",
         "schedule": crontab(minute="*/5"),
+    },
+}
+
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "loggers": {
+        # Replaces Django's own handlers, so nothing is written twice.
+        "django": {
+            "handlers": ["console"],
+            "level": "INFO" if DEBUG else "ERROR",
+        },
     },
 }
 

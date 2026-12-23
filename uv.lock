@@ -1,12 +1,12 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version < '3.14' and sys_platform == 'win32'",
     "python_full_version < '3.14' and sys_platform == 'emscripten'",
@@ -651,16 +651,16 @@ wheels = [
 
 [[package]]
 name = "django"
-version = "6.0.10"
+version = "6.0.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asgiref" },
     { name = "sqlparse" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fb/6a/9dd67bd0d1e3c610faf3d1fab5b233adca77735397807c7e4f438201a140/django-6.0.10.tar.gz", hash = "sha256:6005d030df924f85088454c18bd35dcf082b058aa355ad3df520d8de9aef9f41", size = 11007536, upload-time = "2026-11-03T15:21:49.768Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/23/db/6a03c235af2b298c5b3c56932629813e42170da8849132bda9938a392d37/django-6.0.11.tar.gz", hash = "sha256:54959d52de552eca94266c7d1ca5eff780245457432b0e8c4b26d43637bbc04e", size = 11021200, upload-time = "2026-12-02T12:54:49.499Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/55/ee40b1865bd0ba5fc4e2d747a1a753c1122047137a17b852667287c057a6/django-6.0.10-py3-none-any.whl", hash = "sha256:2a6fe22f319d71fd0ea1e70cded76c6449225cb9903234f8992ee3d21eded5e8", size = 8380913, upload-time = "2026-11-03T15:21:43.691Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/dc/2ab1a854fe68dc801e932416b4187e6b1a83243b7329ec1307124ebab8c4/django-6.0.11-py3-none-any.whl", hash = "sha256:409d1ecf060c390f3538f782bfdd89c459152f477b530eb0285d1e73d17561ed", size = 8381331, upload-time = "2026-12-02T12:54:43.842Z" },
 ]
 
 [[package]]
@@ -726,10 +726,10 @@ version = "4.11.4"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -753,6 +753,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/8d/53/3453836e6246b5d4b0e55c36d2dfab4cad6091d08483bdc4505906a1197c/django_ninja-1.8.0.tar.gz", hash = "sha256:0f043a1aebd2c45e2a124a83e5bd0961491b18cdf81ea57c6abd80607b2c6ef8", size = 2347023, upload-time = "2026-11-08T10:52:03.703Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/d5/fbfdae4ab7a81f4980cec09ef17f86d4ac2d96058787bd6282d775be91bc/django_ninja-1.8.0-py3-none-any.whl", hash = "sha256:132f37a36ac5ec9569fdc141da6984c1806bdd08af36f855980fab6cdcb10038", size = 2382930, upload-time = "2026-11-08T10:52:01.541Z" },
+]
+
+[[package]]
+name = "django-otp"
+version = "1.8.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "django" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d5/34/8ec9d133837f37021c4f6ec6b45e8256694031c3d544d31bbf4fed56b8c3/django_otp-1.8.1.tar.gz", hash = "sha256:284cd8cc79a05cbcf7fc38cef93414d824a9422c88381e15f227afa94382554c", size = 80768, upload-time = "2026-12-10T16:55:36.728Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7f/0a/6c1a178cff0972c8efd762887cc0f854585648b3e17a94eca5610ab36a25/django_otp-1.8.1-py3-none-any.whl", hash = "sha256:983f1417df45bca6d3003ded6ecfe9b5d87b34dd09d1393aa4ce79acb476b03b", size = 73939, upload-time = "2026-12-10T16:55:38.294Z" },
 ]
 
 [[package]]
@@ -819,6 +831,7 @@ dependencies = [
     { name = "django-health-check", version = "4.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
     { name = "django-health-check", version = "4.11.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
     { name = "django-ninja" },
+    { name = "django-otp" },
     { name = "django-storages", extra = ["s3"] },
     { name = "django-unfold" },
     { name = "granian" },
@@ -829,6 +842,7 @@ dependencies = [
     { name = "polars" },
     { name = "psycopg2-binary" },
     { name = "pyarrow" },
+    { name = "qrcode" },
     { name = "requests" },
     { name = "rich" },
     { name = "rpy2" },
@@ -851,12 +865,13 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = "<1.36" },
     { name = "celery", extras = ["redis"], specifier = ">=5.6.2" },
-    { name = "django", specifier = ">=6.0.3" },
+    { name = "django", specifier = ">=6.0.11" },
     { name = "django-celery-beat", specifier = ">=2.9.0" },
     { name = "django-celery-results", specifier = ">=2.6.0" },
     { name = "django-environ", specifier = ">=0.13.0" },
     { name = "django-health-check", specifier = ">=4.1.2" },
     { name = "django-ninja", specifier = ">=1.5.3" },
+    { name = "django-otp", specifier = ">=1.8.1" },
     { name = "django-storages", extras = ["s3"], specifier = ">=1.14.6" },
     { name = "django-unfold", specifier = ">=0.83.1" },
     { name = "granian", specifier = ">=2.7.2" },
@@ -867,6 +882,7 @@ requires-dist = [
     { name = "polars", specifier = ">=1.38.1" },
     { name = "psycopg2-binary", specifier = ">=2.9.11" },
     { name = "pyarrow", specifier = ">=23.0.1" },
+    { name = "qrcode", specifier = ">=8.3.1" },
     { name = "requests", specifier = ">=2.32.5" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "rpy2", specifier = ">=3.5.15" },
@@ -2406,6 +2422,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b4/37/c4cf124d820495c5549b3f606b1292949c9e2053467309a7e1baaf0c3784/pyzmq-27.3.0-pp312-pypy312_pp80-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:51e1358fabf41920d69cab170495b6e263680797ac5b80ace1b5cf1eb2d89642", size = 761485, upload-time = "2026-11-04T00:31:17.817Z" },
     { url = "https://files.pythonhosted.org/packages/a7/cf/caa0bd5f7a1b139b9240faf3b34586867656f682774364101572e8e84f80/pyzmq-27.3.0-pp312-pypy312_pp80-manylinux_2_28_i686.whl", hash = "sha256:cdb5efd4c23465573e928fb8429e40996ac0e1a4809365efe19e2753112b6ee1", size = 821382, upload-time = "2026-11-04T00:31:19.451Z" },
     { url = "https://files.pythonhosted.org/packages/8e/34/81fa1d9701024eb4f48949ba5f93da3a063ab997e0e0c9787ff37f11ecda/pyzmq-27.3.0-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:1b7ab96158dd50d7e6e430e6e4f744aaccee1df2e9d167ace9e7d2f3e3051712", size = 564187, upload-time = "2026-11-04T00:31:21.486Z" },
+]
+
+[[package]]
+name = "qrcode"
+version = "8.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/36/c6/bc72f854906221b32dabed4c1b4b8647870356aeb62b54e3d00758abbd72/qrcode-8.3.1.tar.gz", hash = "sha256:1cfeaea9b4412af65ed8a9975473e892d00e6e2fee81fa1ba2d4c6e75a103760", size = 61293, upload-time = "2026-12-16T22:31:55.918Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cb/3b/1d8a6af6db744ba52478a23957c081691a16276bd81543abf99635b64ad1/qrcode-8.3.1-py3-none-any.whl", hash = "sha256:2676ce398e63997f1b56398940dd7371188de4953c6443f42f4d039f17a0f905", size = 68622, upload-time = "2026-12-16T22:31:54.3Z" },
 ]
 
 [[package]]

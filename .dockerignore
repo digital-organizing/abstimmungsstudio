@@ -1,0 +1,11 @@
+.git
+.github
+.devcontainer
+.venv
+.env
+**/__pycache__
+db.sqlite3
+celerybeat-schedule
+staticfiles
+notebooks
+docs

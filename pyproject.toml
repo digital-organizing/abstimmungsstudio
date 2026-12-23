@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "celery[redis]>=5.6.2",
     "boto3<1.36",
-    "django>=6.0.3",
+    "django>=6.0.11",
     "django-celery-beat>=2.9.0",
     "django-celery-results>=2.6.0",
     "django-environ>=0.13.0",
@@ -30,6 +30,8 @@ dependencies = [
     "gunicorn>=25.1.0",
     "rpy2>=3.5.15",
     "rich>=15.0.0",
+    "django-otp>=1.8.1",
+    "qrcode>=8.3.1",
 ]
 
 [dependency-groups]
