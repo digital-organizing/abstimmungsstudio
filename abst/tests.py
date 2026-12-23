@@ -1171,3 +1171,52 @@ class ManualResultsTests(TestCase):
         accepted, store_results, _task = self._post(result, stored=stored, overwrite=True)
         self.assertEqual(accepted.status_code, 200)
         store_results.assert_called_once()
+
+
+@override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+)
+class GeodataTests(TestCase):
+    """The maps get their geometry through us, and only that."""
+
+    def setUp(self):
+        import datetime
+
+        from django.core.files.base import ContentFile
+
+        from abst.models import Abstimmungstag, GeoStand, Vorlage
+
+        self.stand = GeoStand.objects.create(url="http://test", date=datetime.date(2026, 1, 1))
+        self.stand.document.save("stand.json", ContentFile(b'{"type": "Topology"}'))
+        tag = Abstimmungstag.objects.create(date=datetime.date(2026, 11, 29), name="Test", stand=self.stand)
+        Vorlage.objects.create(name="Test", vorlagen_id=7001, tag=tag)
+
+    def test_every_map_page_links_to_data_that_loads(self):
+        for page in ("/7001/map/", "/7001/analyse/", "/wahlen/map/"):
+            with self.subTest(page=page):
+                link = self.client.get(page).context["geo_link"]
+                self.assertContains(self.client.get(page), f"'{link}'")
+                response = self.client.get(link)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "application/json")
+                self.assertEqual(b"".join(response.streaming_content), b'{"type": "Topology"}')
+
+    def test_a_stand_without_a_file_has_no_link_and_no_data(self):
+        self.stand.document.delete()
+
+        self.assertEqual(self.client.get("/7001/map/").context["geo_link"], "")
+        self.assertEqual(self.client.get(f"/geodata/{self.stand.pk}/").status_code, 404)
+
+    def test_no_address_from_the_visitor_is_opened(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile() as secret:
+            secret.write(b"geheim")
+            secret.flush()
+            for path in ("/proxy-geodata/", f"/geodata/{self.stand.pk}/"):
+                with self.subTest(path=path):
+                    response = self.client.get(path, {"url": f"file://{secret.name}"})
+                    self.assertNotIn(b"geheim", response.getvalue())

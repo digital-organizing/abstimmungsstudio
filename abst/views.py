@@ -1,13 +1,12 @@
 from django.contrib.auth.decorators import login_required
-import urllib.parse
-import urllib.request
 import json
 
 from django.core.exceptions import ValidationError
-from django.http import HttpResponse, HttpResponseNotFound
+from django.http import FileResponse, Http404, HttpResponseNotFound
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 
-from abst.models import Abstimmungstag, PredictionEvaluationReport, Vorlage, Gemeinde, Zaehlkreis
+from abst.models import Abstimmungstag, GeoStand, PredictionEvaluationReport, Vorlage, Gemeinde, Zaehlkreis
 
 # Create your views here.
 
@@ -27,18 +26,16 @@ def abstimmungstag_view(request, date=None):
     return render(request, "abst/abstimmungstag.html", {"tag": tag})
 
 
+def _geo_link(stand):
+    """Where the browser gets the map data of a GeoStand, "" without a file."""
+    return reverse("abst:geodata", args=[stand.pk]) if stand.document else ""
+
+
 def vorlage_map_view(request, vorlage_id):
     vorlage = Vorlage.objects.get(vorlagen_id=vorlage_id)
-    geo_link = vorlage.tag.stand.document.url if vorlage.tag.stand.document else None
-
-    if geo_link:
-        proxy_url = f"/proxy-geodata/?url={urllib.parse.quote(geo_link)}"
-    else:
-        proxy_url = None
-
     return render(
         request, "abst/vorlage_map.html", {
-            "vorlage": vorlage, "geo_link": proxy_url}
+            "vorlage": vorlage, "geo_link": _geo_link(vorlage.tag.stand)}
     )
 
 
@@ -49,7 +46,10 @@ def vorlage_table_view(request, vorlage_id):
 
 def vorlage_scatterplot_view(request, vorlage_id):
     vorlage = Vorlage.objects.get(vorlagen_id=vorlage_id)
-    return render(request, "abst/vorlage_scatterplot.html", {"vorlage": vorlage})
+    return render(
+        request, "abst/vorlage_scatterplot.html", {
+            "vorlage": vorlage, "geo_link": _geo_link(vorlage.tag.stand)}
+    )
 
 
 def vorlage_compare_view(request, vorlage_id, other_id):
@@ -63,33 +63,23 @@ def vorlage_compare_view(request, vorlage_id, other_id):
 
 def wahlen_map_view(request):
     latest_tag = Abstimmungstag.objects.order_by("-date").first()
-    geo_link = None
-
-    if latest_tag and latest_tag.stand and latest_tag.stand.document:
-        geo_link = latest_tag.stand.document.url
-
-    if geo_link:
-        proxy_url = f"/proxy-geodata/?url={urllib.parse.quote(geo_link)}"
-    else:
-        proxy_url = None
-
-    return render(request, "abst/wahlen_map.html", {"geo_link": proxy_url})
+    geo_link = _geo_link(latest_tag.stand) if latest_tag else ""
+    return render(request, "abst/wahlen_map.html", {"geo_link": geo_link})
 
 
-def proxy_geodata_view(request):
-    url = request.GET.get("url")
-    if not url:
-        return HttpResponseNotFound("URL is required")
+def geodata_view(request, stand_id):
+    """The map data of a GeoStand, from our origin because the bucket has no CORS.
 
+    The visitor only names the GeoStand, the server knows where its file is.
+    """
+    stand = get_object_or_404(GeoStand, pk=stand_id)
+    if not stand.document:
+        raise Http404("Keine Geodaten vorhanden.")
     try:
-        req = urllib.request.Request(
-            url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req) as response:
-            return HttpResponse(
-                response.read(), content_type=response.headers.get("Content-Type")
-            )
-    except Exception as e:
-        return HttpResponseNotFound(f"Error fetching URL: {e}")
+        document = stand.document.open("rb")
+    except FileNotFoundError:
+        raise Http404("Keine Geodaten vorhanden.")
+    return FileResponse(document, content_type="application/json")
 
 
 @login_required
