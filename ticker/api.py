@@ -12,6 +12,7 @@ import datetime
 
 from django.conf import settings
 from django.db.models import F
+from django.utils.crypto import constant_time_compare
 from ninja import Router
 from ninja.errors import HttpError
 from ninja.security import HttpBearer
@@ -43,7 +44,7 @@ COOLDOWN_MINUTES = 10
 class TokenAuth(HttpBearer):
     def authenticate(self, request, token):
         expected = getattr(settings, "TICKER_API_TOKEN", "")
-        if expected and token == expected:
+        if expected and constant_time_compare(token, expected):
             return token
         return None
 

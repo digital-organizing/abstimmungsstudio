@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.http import FileResponse, Http404, HttpResponseNotFound
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from abst.models import Abstimmungstag, GeoStand, PredictionEvaluationReport, Vorlage, Gemeinde, Zaehlkreis
 
@@ -144,6 +145,7 @@ def evaluation_view(request):
 
 
 @login_required
+@ensure_csrf_cookie
 def manual_entry_view(request):
     latest_tag = Abstimmungstag.objects.order_by("-date").first()
     if not latest_tag:

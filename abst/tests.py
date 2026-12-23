@@ -1071,6 +1071,9 @@ class CantonalSummaryTests(TestCase):
         self._run_task([2701, 2703]).assert_not_called()
 
 
+@override_settings(
+    STORAGES={"staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"}}
+)
 class ManualResultsTests(TestCase):
     """The form enters a Gemeinde's results for every Vorlage of the day at once."""
 
@@ -1151,6 +1154,26 @@ class ManualResultsTests(TestCase):
         store_results.assert_not_called()
 
         accepted, store_results, _task = self._post(result, **{"X-Abst-Token": "ingest"})
+        self.assertEqual(accepted.status_code, 200)
+        store_results.assert_called_once()
+
+    def test_a_foreign_page_cannot_write_through_a_logged_in_browser(self):
+        from django.contrib.auth.models import User
+        from django.test import Client
+
+        self.client = Client(enforce_csrf_checks=True)
+        result = [{"vorlage_id": 7001, "ja_stimmen": 300, "nein_stimmen": 200}]
+        self.assertEqual(self._post(result)[0].status_code, 401)
+
+        self.client.force_login(User.objects.get(username="redaktion"))
+        refused, store_results, _task = self._post(result)
+        self.assertEqual(refused.status_code, 403)
+        store_results.assert_not_called()
+
+        # The form's page hands out the token that its own requests send.
+        self.client.get("/manual-entry/")
+        token = self.client.cookies["csrftoken"].value
+        accepted, store_results, _task = self._post(result, **{"X-CSRFToken": token})
         self.assertEqual(accepted.status_code, 200)
         store_results.assert_called_once()
 
